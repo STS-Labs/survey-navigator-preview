@@ -24,7 +24,7 @@ export const STR = {
     loadingMap: 'Loading the street map…',
     howTitle: 'How to use',
     how: [
-      'Tap “Choose day” and select Day 1–6 to load its route.',
+      'Tap “Choose day” and select a day to load its route.',
       'For a different GPX, tap “Open route file” and choose it from Files.',
       'Mount the phone, connect the charger, tap Start. Keep this page open while driving.',
     ],
@@ -131,7 +131,7 @@ export const STR = {
     loadingMap: 'ქუჩების რუკა იტვირთება…',
     howTitle: 'როგორ გამოვიყენოთ',
     how: [
-      'დააჭირეთ „დღის არჩევა“ და აირჩიეთ დღე 1–6 მარშრუტის ჩასატვირთად.',
+      'დააჭირეთ „დღის არჩევა“ და აირჩიეთ დღე მარშრუტის ჩასატვირთად.',
       'სხვა GPX ფაილისთვის დააჭირეთ „მარშრუტის ფაილის გახსნა“ და აირჩიეთ ფაილი.',
       'დაამაგრეთ ტელეფონი, შეაერთეთ დამტენი და დააჭირეთ დაწყებას. მგზავრობისას ეს გვერდი ღია დატოვეთ.',
     ],

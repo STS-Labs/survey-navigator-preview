@@ -81,7 +81,7 @@ const oneway = (f) => ((f >> 4) & 3) - 1;
 const MINOR_CLASSES = new Set([8]);            // service
 
 export class Network {
-  // doc: parsed tbilisi-net.json; box: [minLat, minLon, maxLat, maxLon] to keep (null = all)
+  // doc: a parsed city street file (data/*-net.json); box: [minLat, minLon, maxLat, maxLon] to keep (null = all)
   constructor(doc, proj, box) {
     this.proj = proj;
     this.names = doc.names;
@@ -178,6 +178,18 @@ export class Network {
       if (fw < 0 || tw < 0 || vn < 0) continue;
       if (!this.restr.has(vn)) this.restr.set(vn, []);
       this.restr.get(vn).push({ from: fw, to: tw, kind });
+    }
+    // Closed barriers (gates, bollards, chains...): nodes a car cannot drive through. Only files built
+    // since 1.13 carry them (batumi-net.json); without them nothing is closed, as before.
+    this.gate = null;
+    if (doc.barriers && doc.barriers.length) {
+      const g = new Uint8Array(nN);
+      let any = false;
+      for (let i = 0, r = 0; i < doc.barriers.length; i++) {
+        r += doc.barriers[i];
+        if (r >= 0 && r < nAll && local[r] >= 0) { g[local[r]] = 1; any = true; }
+      }
+      if (any) this.gate = g;
     }
     this.nodeCount = nN; this.segCount = nS;
   }
@@ -298,6 +310,19 @@ export class Network {
       else if (r.to === w2) return true;
     }
     return false;
+  }
+
+  // Does h1 -> h2 drive through a closed barrier at head(h1)? Turning round in front of it does not, nor
+  // does a passage the day's own route makes (see openGate).
+  gated(h1, h2) {
+    if (this.gate === null || this.gate[this.head(h1)] !== 1 || h2 === (h1 ^ 1)) return false;
+    return !(this.gateOpen && this.gateOpen.has(h1 * 4194304 + h2));
+  }
+
+  // Let the car through a barrier in this one direction (h1 -> h2): the plan drives through it here
+  openGate(h1, h2) {
+    if (!this.gateOpen) this.gateOpen = new Set();
+    this.gateOpen.add(h1 * 4194304 + h2);
   }
 }
 
@@ -644,7 +669,7 @@ export function detectManeuvers(path, net, { arrive = true } = {}) {
 
 /* ------------------------------------------------------------------ the way back to the route */
 
-// Edge-based Dijkstra on legal moves: one-way streets, turn restrictions, U-turns discouraged.
+// Edge-based Dijkstra on legal moves: one-way streets, turn restrictions, closed barriers, U-turns discouraged.
 // `goals` maps route half-edges the car may finish on to an extra cost (re-driving or skipping a bit);
 // a single half-edge number is also accepted.
 // `starts` (optional) replaces the snapped car with given start half-edges: [{h, remain, x, y}].
@@ -675,7 +700,7 @@ export function findWayBack(net, proj, car, heading, goals, maxCost = 8000, star
     for (let k = net.adjStart[v]; k < net.adjStart[v + 1]; k++) {
       const g = net.adj[k];
       if (!net.allowed(g) && !goals.has(g)) continue;
-      if (net.banned(h, g)) continue;
+      if (net.banned(h, g) || net.gated(h, g)) continue;
       const nc = c + turnCost(h, g) + (goals.has(g) ? 0 : cost(g));
       if (nc < dist[g]) { dist[g] = nc; prev[g] = h; heap.push(nc, g); }
     }
@@ -1158,5 +1183,16 @@ export function prepare(gpxText, netDoc) {
   const route = buildRoute(gpx, net, proj);
   route.maneuvers = detectManeuvers(route, net);
   route.bbox = [minLon, minLat, maxLon, maxLat];
+  // Closed barriers the route itself drives through (route vertex numbers): the plan takes the car through
+  // them anyway, so the way back may make the same passages; every other barrier stays closed
+  route.gates = [];
+  if (net && net.gate) {
+    for (let i = 1; i < route.half.length; i++) {
+      const h0 = route.half[i - 1], h = route.half[i];
+      if (h0 < 0 || h < 0 || h0 === h || h === (h0 ^ 1) || net.head(h0) !== net.tail(h) || !net.gate[net.head(h0)]) continue;
+      route.gates.push(i);
+      net.openGate(h0, h);
+    }
+  }
   return { gpx, proj, net, route };
 }

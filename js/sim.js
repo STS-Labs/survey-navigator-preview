@@ -63,7 +63,7 @@ export class SimCar {
         let best = -1, bestD = 1e9;
         for (let q = net.adjStart[cur]; q < net.adjStart[cur + 1]; q++) {
           const h = net.adj[q];
-          if (!net.allowed(h) || h === avoid || (prev >= 0 && h === (prev ^ 1))) continue;
+          if (!net.allowed(h) || h === avoid || (prev >= 0 && (h === (prev ^ 1) || net.gated(prev, h)))) continue;
           const d = Math.abs(angleDiff(b, net.halfBearing(h)));
           if (d < bestD) { bestD = d; best = h; }
         }

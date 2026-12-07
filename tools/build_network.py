@@ -1,14 +1,21 @@
-"""Build data/tbilisi-net.json: the drivable OpenStreetMap street network the navigator snaps routes to.
+"""Build a city's street data (data/tbilisi-net.json, data/batumi-net.json): the drivable OpenStreetMap
+street network the navigator snaps routes to.
 
-Usage:  uv run --with osmium python -I tools/build_network.py <georgia-latest.osm.pbf> data/tbilisi-net.json
+Usage:  uv run --with osmium python -I tools/build_network.py <georgia.osm.pbf> data/tbilisi-net.json
+        uv run --with osmium python -I tools/build_network.py <georgia.osm.pbf> data/batumi-net.json --area batumi
+        (or --bbox W,S,E,N for any other box)
 
 Keeps every way a car can use (plus service roads, which survey routes do drive), with
-name, one-way, roundabout and access flags, and the node-via turn restrictions inside the box.
+name, one-way, roundabout and access flags, the node-via turn restrictions inside the box, and the
+nodes a car cannot drive through (gates, lift gates, bollards, chains, blocks...; see BARRIERS).
 """
-import json, sys
+import argparse, json, os
 import osmium
 
-S, W, N, E = 41.60, 44.60, 41.86, 45.10          # Tbilisi, generous
+AREAS = {                                        # S, W, N, E
+    "tbilisi": (41.60, 44.60, 41.86, 45.10),     # Tbilisi, generous
+    "batumi": (41.50, 41.53, 41.75, 41.77),      # Batumi with Kobuleti road, Makhinjauri and Gonio
+}
 CLASSES = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
            "living_street", "service", "motorway_link", "trunk_link", "primary_link",
            "secondary_link", "tertiary_link", "road"]
@@ -16,12 +23,39 @@ CLS = {c: i for i, c in enumerate(CLASSES)}
 NO_ACCESS = {"no", "private"}
 RESTR = {"no_left_turn": 1, "no_right_turn": 2, "no_straight_on": 3, "no_u_turn": 4,
          "only_left_turn": 5, "only_right_turn": 6, "only_straight_on": 7, "no_entry": 8, "no_exit": 9}
+# Barrier nodes that close the street to a car: the way back after a missed turn never drives through one
+# (it may still turn round in front of it). Open only where the node itself lets cars through.
+BARRIERS = {"gate", "lift_gate", "swing_gate", "bollard", "chain", "block", "jersey_barrier"}
+CAR_OPEN = {"yes", "permissive", "designated"}
 
-pbf, out = sys.argv[1], sys.argv[2]
-ways, restr = [], []
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("pbf")
+ap.add_argument("out")
+ap.add_argument("--area", choices=sorted(AREAS), default="tbilisi")
+ap.add_argument("--bbox", help="W,S,E,N in degrees (instead of --area)")
+args = ap.parse_args()
+if args.bbox:
+    W, S, E, N = (float(v) for v in args.bbox.split(","))
+else:
+    S, W, N, E = AREAS[args.area]
+pbf, out = args.pbf, args.out
+ways, restr, barrier_nodes = [], [], {}
+
+
+def closed_to_cars(t):
+    """A barrier node closes the street unless its most specific access tag lets cars through."""
+    for key in ("motorcar", "motor_vehicle", "vehicle", "access"):
+        if key in t:
+            return t[key] not in CAR_OPEN
+    return True
 
 
 class Reader(osmium.SimpleHandler):
+    def node(self, n):
+        kind = n.tags.get("barrier")
+        if kind in BARRIERS:
+            barrier_nodes[n.id] = closed_to_cars(n.tags)
+
     def way(self, w):
         hw = w.tags.get("highway")
         if hw not in CLS:
@@ -100,9 +134,19 @@ for i, w in enumerate(ways):
 restr_rows = [[way_index[f], node_idx[v], way_index[t], k] for f, v, t, k in restr
               if f in way_index and t in way_index and v in node_idx]
 
+# Closed barriers on the kept streets: sorted node numbers, each written as the step from the one before
+closed = sorted(node_idx[ref] for ref, shut in barrier_nodes.items() if shut and ref in node_idx)
+open_kept = sum(1 for ref, shut in barrier_nodes.items() if not shut and ref in node_idx)
+closed_set = set(closed)
+gated_ways = sum(1 for w in ways if any(node_idx[ref] in closed_set for ref, _, _ in w["nodes"]))
+barrier_rows, prev = [], 0
+for n in closed:
+    barrier_rows.append(n - prev)
+    prev = n
+
 doc = {
     "v": 1,
-    "source": "OpenStreetMap contributors (ODbL), Geofabrik georgia-latest extract",
+    "source": f"OpenStreetMap contributors (ODbL), Geofabrik extract {os.path.basename(pbf)}",
     "bbox": [W, S, E, N],
     "classes": CLASSES,
     "restrictionKinds": {v: k for k, v in RESTR.items()},
@@ -110,7 +154,10 @@ doc = {
     "names": names,
     "ways": way_rows,
     "restrictions": restr_rows,
+    "barriers": barrier_rows,
 }
 with open(out, "w", encoding="utf-8") as f:
     json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
-print(f"{len(ways)} ways, {len(node_xy)} nodes, {len(names)} names, {len(restr_rows)} restrictions")
+print(f"{len(ways)} ways, {len(node_xy)} nodes, {len(names)} names, {len(restr_rows)} restrictions, "
+      f"{len(closed)} closed barriers on {gated_ways} streets ({open_kept} barriers tagged open to cars kept open), "
+      f"{os.path.getsize(out) / 1e6:.2f} MB")

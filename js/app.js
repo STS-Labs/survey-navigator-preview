@@ -1,5 +1,5 @@
 // STS NAV (Survey Navigator): the phone app around js/core.js (screens, map, GPS, voice, saving progress).
-import { prepare, Navigator, slice, pointAt, hashText, bearing, angleDiff } from './core.js';
+import { prepare, parseGpx, Navigator, slice, pointAt, hashText, bearing, angleDiff } from './core.js';
 import { SimCar } from './sim.js';
 import { STR, speech } from './i18n.js';
 import { arrowSvg, UI, CAR_SVG } from './icons.js';
@@ -7,8 +7,13 @@ import { SURVEY_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
 
-const APP_VERSION = '1.12.1 (27 Nov 2026)';
-const NET_URL = 'data/tbilisi-net.json';
+const APP_VERSION = '1.13.0 (7 Dec 2026)';
+// Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
+// built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
+const NETS = [
+  { url: 'data/tbilisi-net.json', bbox: [44.60, 41.60, 45.10, 41.86] },
+  { url: 'data/batumi-net.json', bbox: [41.53, 41.50, 41.77, 41.75] },
+];
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';      // recoloured to the night design on load
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
 const NEAR = 320, AHEAD = 1500;          // metres of route drawn bold / drawn at all ahead of the car
@@ -36,7 +41,7 @@ const T = STR.ka;
 
 /* ------------------------------------------------------------------ app state */
 
-let netPromise = null;
+let netCache = { url: null, promise: null };    // one city's street data in memory at a time
 let day = null;                 // { text, hash, name, proj, net, route }
 let nav = null;
 let map = null, mapLoaded = null, mapReady = false, carMarker = null, lots = null;
@@ -50,17 +55,35 @@ let dayPickerOpen = false;
 
 /* ------------------------------------------------------------------ street map + route */
 
-function loadNetwork() {
-  if (!netPromise) {
-    netPromise = fetch(NET_URL)
-      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .catch((e) => { console.warn('street network not available', e); netPromise = null; return null; });
+// The city whose street data covers the whole route (null: none does)
+function netFor(text) {
+  let s = Infinity, w = Infinity, n = -Infinity, e = -Infinity;
+  for (const [la, lo] of parseGpx(text).points) {      // (throws 'no-points' as prepare would)
+    if (la < s) s = la; if (la > n) n = la;
+    if (lo < w) w = lo; if (lo > e) e = lo;
   }
-  return netPromise;
+  return NETS.find(({ bbox: [W, S, E, N] }) => s >= S && n <= N && w >= W && e <= E) || null;
+}
+
+// The street data of one city. Only the last city asked for is kept in memory: switching between a
+// Tbilisi and a Batumi day reads the other file again (from the offline copy) instead of holding both.
+function loadNetwork(city) {
+  if (!city) return Promise.resolve(null);
+  if (netCache.url !== city.url || !netCache.promise) {
+    const promise = fetch(city.url)
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .catch((e) => {
+        console.warn('street network not available', city.url, e);
+        if (netCache.promise === promise) netCache = { url: null, promise: null };
+        return null;
+      });
+    netCache = { url: city.url, promise };
+  }
+  return netCache.promise;
 }
 
 async function openDay(text, persist = true, name = null) {
-  const netDoc = await loadNetwork();
+  const netDoc = await loadNetwork(netFor(text));
   const p = prepare(text, netDoc);
   day = { text, hash: hashText(text), name: name || p.gpx.name || T.appName, proj: p.proj, net: p.net, route: p.route };
   nav = null; trace = store.get(K.trace(day.hash), []) || [];
@@ -163,8 +186,8 @@ async function fillDayTiles() {
       const text = await loadSurveyDay(number);
       const hash = hashText(text);
       if (!meta[number] || meta[number].hash !== hash) {
-        const netDoc = await loadNetwork();
-        if (!netDoc) { tilesChecked = false; return; }
+        const city = netFor(text), netDoc = await loadNetwork(city);
+        if (city && !netDoc) { tilesChecked = false; return; }
         meta[number] = { hash, total: Math.round(prepare(text, netDoc).route.total) };
         store.set(K.dayMeta, meta);
       }
@@ -1252,7 +1275,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   if (saved && saved.text) {
     $('home').innerHTML = `<div class="wrap"><div class="card"><span class="spinner"></span>${T.loadingMap}</div></div>`;
     try { await openDay(saved.text, false, saved.name); } catch (e) { console.error(e); day = null; }
-  } else loadNetwork();
+  }
   renderHome();
 })();
 
