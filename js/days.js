@@ -1,5 +1,5 @@
 // The survey days that have been reviewed and cleaned (Tbilisi-Parking-Study, Parking_Routing/plan_clean),
-// bundled unchanged; days are added here one by one as they are cleaned.
+// bundled unchanged; days are added here one by one as they are cleaned. Batumi days follow from 201.
 export const SURVEY_DAYS = [
   { number: 1, file: 'data/routes/clean_day_01.gpx' },
   { number: 2, file: 'data/routes/clean_day_02.gpx' },
@@ -29,6 +29,10 @@ export const SURVEY_DAYS = [
   // day 16 without Beri Gabriel Salosi Ave, "16 (no gs)" (27 Nov 2026): Zuka has both for the morning
   // (number: an id only - the tile shows the name)
   { number: 161, name: 'დღე 16 (no gs)', file: 'data/routes/clean_day_16ngs.gpx' },
+  // Batumi (numbers from 201, an id only - the tile shows the name; uses data/batumi-net.json)
+  // day 1 (7 Dec 2026, batumi-parking routes 8e8f887): put on for Zuka to look at and practise; not yet
+  // approved, may be replaced
+  { number: 201, name: 'ბათუმი 1', file: 'data/routes/batumi_day_01.gpx' },
 ];
 
 export async function loadSurveyDay(number) {
