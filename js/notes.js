@@ -1,0 +1,333 @@
+// Driver notes and day reports (1.14). Everything is kept on this phone first: the notes in localStorage,
+// voice clips and GPX files in IndexedDB. From there it goes to the team's Supabase project whenever there
+// is a connection (supabase/README.md). The app's key can only send: nothing is ever read back.
+//
+// A note goes out about 16 s after its last change, so a quick delete (or its undo) never reaches the
+// database. Its voice clip is uploaded first. Whatever fails is tried again: within minutes after a lost
+// connection, less and less often (up to once an hour) when the server refuses it. Notes made on a practice
+// drive are never sent, and are gone when the practice ends.
+
+export const NOTE_KINDS = ['closed', 'works', 'hidden', 'newlot', 'nolot', 'other'];
+const DB_KIND = { closed: 'street_closed', works: 'roadworks', hidden: 'lot_not_visible', newlot: 'new_lot', nolot: 'no_lot', other: 'other' };
+
+const K = { notes: 'sn1.notes', reports: 'sn1.reports', last: 'sn1.lastreport', device: 'sn1.device', phone: 'sn1.phone' };
+const HOLD = 16000;             // ms after a note's last change before it goes out (the undo message shows for 15 s)
+const KEEP_DAYS = 30;           // sent notes older than this are let go from the phone
+const MAX_REPORTS = 10;         // day reports waiting to go out, at most (each holds the day's GPX files)
+const TIMEOUT = 45000;          // ms for one request
+
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const iso = (t) => new Date(t).toISOString();
+
+export function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = hex(b);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// The file name and type a recording is stored under (the 'clips' bucket takes these types only)
+export function clipFile(mime = '') {
+  const m = String(mime).toLowerCase();
+  if (m.includes('webm')) return { ext: 'webm', type: 'audio/webm' };
+  if (m.includes('ogg')) return { ext: 'ogg', type: 'audio/ogg' };
+  if (m.includes('mpeg') || m.includes('mp3')) return { ext: 'mp3', type: 'audio/mpeg' };
+  if (m.includes('wav')) return { ext: 'wav', type: 'audio/wav' };
+  return { ext: 'm4a', type: 'audio/mp4' };          // an iPhone records AAC in MP4
+}
+
+// Files too big for localStorage (voice clips, GPX), in IndexedDB. Kept as bytes plus type: older Safari
+// versions could not store a Blob itself.
+export function idbFiles(name = 'sn-files') {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open(name, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { dbp = null; rej(r.error); };
+  }));
+  const run = (mode, fn) => open().then((db) => new Promise((res, rej) => {
+    const tx = db.transaction('files', mode), q = fn(tx.objectStore('files'));
+    tx.oncomplete = () => res(q.result);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error);
+  }));
+  return {
+    put: async (k, blob) => { const v = { type: blob.type, data: await blob.arrayBuffer() }; await run('readwrite', (st) => st.put(v, k)); },
+    get: async (k) => { const v = await run('readonly', (st) => st.get(k)); return v ? new Blob([v.data], { type: v.type }) : null; },
+    del: (k) => run('readwrite', (st) => st.delete(k)),
+  };
+}
+
+// storage: { get(key, fallback), set(key, value) -> bool } holding JSON; files: { put, get, del } as above.
+// The clock and timers can be swapped for the automated checks.
+export function createNotes({ url = '', key = '', storage, files, fetch: request, online = () => true, now = () => Date.now(),
+  later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) }) {
+  const base = String(url).trim().replace(/\/+$/, ''), apikey = String(key).trim();
+  const configured = !!(base && apikey);
+  const listeners = new Set(), inflight = new Set();
+  const status = { busy: false, offline: false, err: null, okAt: 0 };
+  let timer = null, pauseUntil = 0, backoff = 0;
+
+  // This phone's own key: only the phone holding it can change or delete the notes it sent
+  let device = storage.get(K.device, null);
+  if (typeof device !== 'string' || device.length < 32) { device = hex(crypto.getRandomValues(new Uint8Array(32))); storage.set(K.device, device); }
+  let phone = String(storage.get(K.phone, '') || '');
+  let last = storage.get(K.last, null);                  // the last day report that went out: { id, route, rh, at }
+  let reports = storage.get(K.reports, []);
+  if (!Array.isArray(reports)) reports = [];
+  let notes = storage.get(K.notes, []);
+  notes = (Array.isArray(notes) ? notes : []).filter((n) => n && n.id && !n.sim);    // a practice drive's notes never outlive it
+  for (const n of notes) if (n.pending) { n.pending = false; n.v = (n.v || 0) + 1; n.at = now(); }   // closed while recording: the place stays
+
+  const saveNotes = () => storage.set(K.notes, notes);
+  const saveReports = () => storage.set(K.reports, reports);
+  const emit = () => { for (const fn of listeners) { try { fn(); } catch (e) { console.warn(e); } } };
+  const changed = () => { saveNotes(); plan(); emit(); };
+  const find = (id) => notes.find((n) => n.id === id);
+
+  // ---------------------------------------------------------------- notes on this phone
+
+  // A new note, at once (the place is kept whatever happens next); it waits while it is being recorded
+  function add(fields) {
+    const t = now();
+    const n = 1 + notes.reduce((m, x) => (!x.del && x.rh === fields.rh ? Math.max(m, x.n || 0) : m), 0);
+    const note = { id: uuid(), n, t, cat: null, text: '', clip: null, ...fields, pending: true, v: 1, sv: 0, cu: false, at: t };
+    notes.push(note);
+    changed();
+    return note;
+  }
+
+  function update(id, fields) {
+    const n = find(id);
+    if (!n || n.del) return null;
+    Object.assign(n, fields);
+    n.v = (n.v || 0) + 1; n.at = now();
+    changed();
+    return n;
+  }
+
+  // The recording is over: keep its sound (if any) and let the note go out
+  async function finish(id, { blob = null, dur = 0 } = {}) {
+    if (!find(id)) return null;
+    let clip = null;
+    if (blob && blob.size) {
+      try { await files.put('clip:' + id, blob); clip = { mime: blob.type || 'audio/mp4', dur: Math.round(dur), size: blob.size }; }
+      catch (e) { console.warn('voice clip not kept', e); }
+    }
+    return update(id, { pending: false, clip, cu: false });
+  }
+
+  // Deleted notes stay a moment, so the undo can bring them back; one that was sent is then deleted
+  // on the server too (kept there, marked deleted)
+  function remove(id) {
+    const n = find(id);
+    if (!n || n.del) return;
+    n.del = true; n.at = now();
+    changed();
+  }
+  function restore(id) {
+    const n = find(id);
+    if (!n || !n.del) return null;
+    n.del = false; n.at = now();
+    changed();
+    return n;
+  }
+
+  // The practice drive is over: its notes go
+  function dropPractice() {
+    const gone = notes.filter((n) => n.sim);
+    if (!gone.length) return [];
+    for (const n of gone) files.del('clip:' + n.id).catch(() => {});
+    notes = notes.filter((n) => !n.sim);
+    changed();
+    return gone.map((n) => n.id);
+  }
+
+  // A finished day: the numbers, plus the driven track and the missed stretches as GPX
+  async function addReport(fields, gpx = {}) {
+    const r = { id: uuid(), ...fields, files: { driven: false, missed: false }, up: { driven: false, missed: false }, at: now() };
+    for (const part of ['driven', 'missed']) {
+      if (!gpx[part]) continue;
+      try { await files.put(`gpx:${r.id}-${part}`, new Blob([gpx[part]], { type: 'application/gpx+xml' })); r.files[part] = true; }
+      catch (e) { console.warn('GPX not kept', e); }
+    }
+    reports.push(r);
+    while (reports.length > MAX_REPORTS) dropReportFiles(reports.shift());
+    saveReports(); emit();
+    flush();
+    return r;
+  }
+  const dropReportFiles = (r) => { for (const part of ['driven', 'missed']) files.del(`gpx:${r.id}-${part}`).catch(() => {}); };
+
+  // Notes deleted before they ever went out, and old notes long since sent, are let go
+  function cleanup() {
+    const t = now(), old = t - KEEP_DAYS * 864e5;
+    const keep = notes.filter((n) => {
+      const gone = (n.del && !n.sv && !inflight.has(n.id) && t - n.at > HOLD) || (!n.del && !n.pending && n.t < old && n.sv >= n.v);
+      if (gone) files.del('clip:' + n.id).catch(() => {});
+      return !gone;
+    });
+    if (keep.length !== notes.length) { notes = keep; saveNotes(); }
+  }
+
+  // ---------------------------------------------------------------- sending
+
+  const wants = (n) => !n.sim && !n.pending && (n.del ? n.sv > 0 : n.sv < n.v);
+  const dueAt = (n) => Math.max(n.at + HOLD, n.retryAt || 0);
+  const clipName = (n) => `${n.id}.${clipFile(n.clip && n.clip.mime).ext}`;
+
+  async function call(path, { body, type, headers = {} }) {
+    const h = { apikey, ...headers };
+    if (apikey.startsWith('eyJ')) h.Authorization = `Bearer ${apikey}`;      // an older project's anon key (a JWT) goes in both
+    if (type) h['Content-Type'] = type;
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const tm = ac && setTimeout(() => ac.abort(), TIMEOUT);
+    let r;
+    try { r = await request(base + path, { method: 'POST', headers: h, body, cache: 'no-store', signal: ac ? ac.signal : undefined }); }
+    catch (e) { throw Object.assign(new Error('no connection (' + ((e && e.message) || e) + ')'), { net: true }); }
+    finally { clearTimeout(tm); }
+    if (r.ok) return r;
+    const text = await r.text().catch(() => '');
+    const err = Object.assign(new Error(`HTTP ${r.status}: ${text.slice(0, 300)}`), { status: r.status, body: text });
+    if (r.status >= 500 || r.status === 408 || r.status === 429) err.net = true;     // the server's trouble: soon again
+    throw err;
+  }
+  const rpc = (fn, args) => call(`/rest/v1/rpc/${fn}`, { body: JSON.stringify(args), type: 'application/json' });
+  async function upload(bucket, name, blob, type) {
+    try { await call(`/storage/v1/object/${bucket}/${name}`, { body: blob, type }); }
+    catch (e) {
+      // Already there (sent before, the answer got lost): that is what we wanted
+      if (e.status === 409 || (e.status === 400 && /duplicate|already exists/i.test(e.body || ''))) return;
+      throw e;
+    }
+  }
+
+  const noteRow = (n) => ({
+    id: n.id, created_at: iso(n.t), phone: phone || null, route: String(n.route || '-').slice(0, 120),
+    route_km: n.km ?? null, street: n.street ? String(n.street).slice(0, 200) : null,
+    lat: n.lat, lon: n.lon, accuracy_m: n.acc ?? null, heading_deg: n.brg ?? null,
+    speed_kmh: n.speed == null ? null : Math.round(n.speed * 36) / 10,
+    kind: DB_KIND[n.cat] || null, body: n.text ? String(n.text).slice(0, 2000) : null,
+    clip_path: n.cu ? clipName(n) : null, clip_seconds: n.cu && n.clip ? n.clip.dur : null,
+  });
+
+  async function sendNote(n, force) {
+    if (!wants(n) || (!force && dueAt(n) > now())) return;     // changed or deleted meanwhile
+    inflight.add(n.id);
+    try {
+      if (n.del) {
+        await rpc('delete_note', { note_id: n.id, device_key: device });
+        notes = notes.filter((x) => x !== n);
+        files.del('clip:' + n.id).catch(() => {});
+        return;
+      }
+      const v = n.v;
+      if (n.clip && !n.cu && !n.clip.lost) {
+        const blob = await files.get('clip:' + n.id).catch(() => null);
+        if (blob && blob.size) { await upload('clips', clipName(n), blob, clipFile(n.clip.mime).type); n.cu = true; saveNotes(); }
+        else n.clip.lost = true;                         // the phone lost it: the note goes without
+        if (n.del) return;                               // deleted while the sound went up
+      }
+      await rpc('save_note', { note: noteRow(n), device_key: device });
+      n.sv = Math.max(n.sv || 0, v);
+    } finally { inflight.delete(n.id); }
+  }
+
+  const reportRow = (r) => ({
+    id: r.id, phone: phone || null, route: String(r.route || '-').slice(0, 120),
+    started_at: r.started ? iso(r.started) : null, finished_at: iso(r.finished), finished_how: r.how,
+    route_km: r.routeKm ?? null, driven_km: r.drivenKm ?? null, covered_pct: r.coveredPct ?? null,
+    missed_count: r.missedCount ?? null, missed_m: r.missedM ?? null, notes_count: r.notesCount ?? null,
+    track_path: r.up.driven ? `${r.id}-driven.gpx` : null, missed_path: r.up.missed ? `${r.id}-missed.gpx` : null,
+  });
+
+  async function sendReport(r) {
+    for (const part of ['driven', 'missed']) {
+      if (!r.files[part] || r.up[part]) continue;
+      const blob = await files.get(`gpx:${r.id}-${part}`).catch(() => null);
+      if (blob && blob.size) { await upload('tracks', `${r.id}-${part}.gpx`, blob, 'application/gpx+xml'); r.up[part] = true; }
+      else r.files[part] = false;                        // the phone lost it: the report goes without
+      saveReports();
+    }
+    await rpc('save_day_report', { report: reportRow(r), device_key: device });
+    reports = reports.filter((x) => x !== r);
+    dropReportFiles(r);
+    last = { id: r.id, route: r.route, rh: r.rh, at: now() };
+    storage.set(K.last, last);
+  }
+
+  // Send whatever is due, one thing after another. A lost connection stops the round (and the next one
+  // waits 15 s, then longer, up to 5 min); a refusal only holds back the note or report it was about.
+  // force ("send now"): everything waiting, at once.
+  async function flush(force = false) {
+    if (!configured || status.busy) return;
+    cancel(timer); timer = null;
+    cleanup();
+    status.offline = !online();
+    if (status.offline && !force) { pauseUntil = Math.max(pauseUntil, now() + 30000); plan(); emit(); return; }
+    if (!force && now() < pauseUntil) { plan(); return; }
+    status.busy = true; emit();
+    let lost = false, refused = false, sent = false;
+    const jobs = [
+      ...notes.filter((n) => wants(n) && (force || dueAt(n) <= now())).map((n) => [n, sendNote]),
+      ...reports.filter((r) => force || (r.retryAt || 0) <= now()).map((r) => [r, sendReport]),
+    ];
+    for (const [item, go] of jobs) {
+      try { await go(item, force); item.tries = 0; item.retryAt = 0; item.err = null; sent = true; }
+      catch (e) {
+        if (e.net) { lost = true; break; }
+        refused = true;
+        item.tries = (item.tries || 0) + 1;
+        item.retryAt = now() + Math.min(3600000, 60000 * 2 ** Math.min(6, item.tries - 1));
+        item.err = String((e && e.message) || e).slice(0, 300);
+        console.warn('STS NAV: not sent', item.id, item.err);
+      }
+    }
+    status.busy = false;
+    if (lost) { backoff = Math.min(300000, backoff ? backoff * 2 : 15000); pauseUntil = now() + backoff; } else backoff = 0;
+    status.err = lost ? 'net' : refused ? 'refused' : null;
+    if (sent) status.okAt = now();
+    cleanup(); saveNotes(); saveReports(); plan(); emit();
+  }
+
+  // The next time something is worth trying
+  function plan() {
+    cancel(timer); timer = null;
+    if (!configured) return;
+    let next = Infinity;
+    for (const n of notes) if (wants(n)) next = Math.min(next, dueAt(n));
+    for (const r of reports) next = Math.min(next, r.retryAt || 0);
+    if (next === Infinity) return;
+    const wait = Math.max(next, pauseUntil) - now();
+    timer = later(() => flush(), Math.min(3600000, Math.max(300, wait)));
+  }
+
+  // Back online, or the app is open again: try at once, whatever the last failure said
+  function wake() { pauseUntil = 0; backoff = 0; flush(); }
+
+  function state() {
+    const live = notes.filter((n) => !n.sim && !n.pending && !n.del);
+    return {
+      configured, busy: status.busy, offline: status.offline, err: status.err, okAt: status.okAt, last,
+      notes: live.filter((n) => n.sv < n.v).length, reports: reports.length,
+    };
+  }
+
+  cleanup();
+  plan();
+  return {
+    configured,
+    get all() { return notes.filter((n) => !n.del); },
+    forRoute: (rh) => notes.filter((n) => !n.del && n.rh === rh),
+    byId: (id) => { const n = find(id); return n && !n.del ? n : null; },
+    isSent: (id) => { const n = find(id); return !!n && n.sv >= n.v; },
+    clip: (id) => files.get('clip:' + id).catch(() => null),
+    add, update, finish, remove, restore, dropPractice, addReport,
+    flush, wake, state,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    get phone() { return phone; },
+    setPhone(v) { phone = String(v || '').trim().slice(0, 60); storage.set(K.phone, phone); },
+  };
+}

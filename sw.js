@@ -1,6 +1,6 @@
 // Offline support: the app and the street data (Tbilisi, Batumi) are kept on the phone, and so is every map
 // tile it has shown (plus the tiles around the loaded route), so a dead spot in the city does not stop navigation.
-const APP = 'sn-app-30';
+const APP = 'sn-app-31';
 const MAP = 'sn-map-1';
 // The recorded voice, kept for offline use (the same list as js/voice.js)
 const VOICE = [
@@ -36,7 +36,7 @@ const SHELL = [
   'data/routes/clean_day_16ngs.gpx',
   'data/routes/batumi_day_01.gpx',
   'data/tbilisi-net.json', 'data/batumi-net.json', 'js/lots.js', 'data/parking-lots.json', 'manifest.webmanifest', 'icons/logo.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'fonts/inter-latin.woff2', 'fonts/noto-sans-georgian.woff2', 'js/voice.js',
+  'fonts/inter-latin.woff2', 'fonts/noto-sans-georgian.woff2', 'js/voice.js', 'js/notes.js', 'js/config.js',
   ...VOICE.map((n) => `audio/ka/${n}.m4a`),
 ];
 

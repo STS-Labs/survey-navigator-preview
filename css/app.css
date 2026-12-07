@@ -15,6 +15,7 @@
   --t1: #f2f3f7; --t2: #9ba1b2; --t3: #6c7285;
   --violet: #8b7cf6; --violet-strong: #7468f0; --blue: #4f7cff; --green: #4ade80; --amber: #fbbf24; --orange: #fb923c; --red: #f87171;
   --route-a: #3d7bff; --route-b: #8b5cf6; --scrim: rgba(0, 0, 0, .55);
+  --pink: #f472b6; --pink-ink: #1f0a17;                                                  /* driver notes */
   --shadow: 0 12px 32px rgba(0, 0, 0, .45); --glow: 0 8px 24px rgba(116, 104, 240, .45);
   --font: 'Inter', 'Noto Sans Georgian', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;   /* Inter: Latin and numbers; Georgian from Noto */
   --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
@@ -99,11 +100,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
   display: flex; flex-direction: column; gap: 10px; pointer-events: none;
 }
 .dock > * { pointer-events: auto; }
-/* bottom row: skip on the left (away from menu, sound and pause), re-centre on the right */
+/* bottom row: skip on the left (away from menu, sound and pause); on the right re-centre, above the note button */
 .dock > .dock-row { display: flex; align-items: flex-end; pointer-events: none; }
 .dock-row > * { pointer-events: auto; }
 #btnSkip { margin-left: -4px; }
-#btnRecenter { margin-left: auto; margin-right: -4px; }
+.dock-row > .dock-right { margin-left: auto; margin-right: -4px; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
+.dock-right > * { pointer-events: auto; }
 .toast {
   display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px; border-radius: 18px;
   font: 500 17px/1.35 var(--font);
@@ -253,6 +255,119 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .credits { margin: 0; font: 400 13px/1.4 var(--font); color: var(--t3); }
 
+/* ---------------------------------------------------------------- driver notes (1.14) */
+.notebtn { color: var(--pink); }
+.notebtn svg { width: 26px; height: 26px; }
+
+/* pins on the map, where each note was made */
+.pin { width: 34px; height: 42px; cursor: pointer; }
+.pin svg { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 5px 6px rgba(0, 0, 0, .55)); transform-origin: 50% 100%; transition: transform .2s; }
+.pin.drop svg { animation: pinDrop .5s cubic-bezier(.3, 1.5, .5, 1) both; }
+.pin.sel svg { transform: scale(1.2); }
+.pin.old { opacity: .72; }
+.pin .halo { position: absolute; left: 50%; bottom: -7px; width: 26px; height: 12px; margin-left: -13px; border-radius: 50%; border: 2px solid var(--pink); opacity: 0; pointer-events: none; }
+.pin.rec .halo { animation: pinHalo 1.3s ease-out infinite; }
+@keyframes pinDrop { from { transform: translateY(-46px) scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pinHalo { from { transform: scale(.4); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
+
+/* a note coming up on the route, under the turn card */
+.soon {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin-top: 8px; padding: 6px 14px 6px 10px;
+  border-radius: 16px; border-color: rgba(244, 114, 182, .5); color: var(--t1); font: 500 15px/1.3 var(--font); text-align: left;
+  pointer-events: auto; animation: soonIn .3s ease-out both;
+}
+.soon .sp { width: 24px; height: 30px; flex: none; }
+.soon .sp svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.soon .lbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.soon .more { flex: none; padding: 3px 7px; border-radius: 8px; background: rgba(244, 114, 182, .18); color: var(--pink); font: 600 13px/1 var(--font); }
+.soon b { flex: none; font: 600 17px/1 var(--font); color: var(--pink); font-variant-numeric: tabular-nums; }
+@keyframes soonIn { from { transform: translateY(-6px); opacity: 0; } }
+
+/* the note card: recording a note, reading it, typing in it */
+.np {
+  position: fixed; z-index: 15; left: calc(var(--sl) + 12px); right: calc(var(--sr) + 12px); bottom: calc(var(--sb) + 10px);
+  max-height: calc(100% - var(--st) - var(--sb) - 190px); overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  border-radius: 24px; padding: 14px; display: flex; flex-direction: column; gap: 12px;
+  transition: transform .26s cubic-bezier(.2, .8, .2, 1), opacity .2s;
+}
+.np.out { transform: translateY(calc(100% + 40px)); opacity: 0; }
+body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the card takes their place; pause and resume stay on the round button */
+.np-head { display: flex; gap: 12px; align-items: flex-start; }
+.np-pin { width: 30px; height: 37px; flex: none; margin-top: 1px; }
+.np-pin svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.np-tt { min-width: 0; flex: 1; }
+.np-title { font: 600 18px/1.25 var(--font); }
+.np-sub { font: 400 13px/1.4 var(--font); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-rec { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
+.np-time { display: flex; align-items: center; gap: 7px; font: 600 17px/1 var(--font); font-variant-numeric: tabular-nums; }
+.np-time i { width: 10px; height: 10px; border-radius: 50%; background: var(--red); animation: recBlink 1.1s steps(2, jump-none) infinite; }
+.np-time.wait i { background: var(--t3); animation: none; }
+@keyframes recBlink { 50% { opacity: .25; } }
+.meter { display: flex; align-items: flex-end; gap: 3px; height: 18px; }
+.meter b { width: 4px; height: 15%; border-radius: 2px; background: var(--pink); transition: height .09s linear; }
+.np-hint { margin: -4px 0 0 42px; font: 400 13px/1.4 var(--font); color: var(--t2); }
+.np-hint.warn { color: var(--amber); }
+.cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cat {
+  display: flex; align-items: center; gap: 8px; min-height: 54px; padding: 8px 8px 8px 10px; border-radius: 14px;
+  border: 1px solid var(--hair); background: var(--raised); color: var(--t1); font: 500 15px/1.22 var(--font); text-align: left;
+}
+.cat svg { width: 22px; height: 22px; flex: none; color: var(--pink); }
+/* ავტოსადგომი, the longest word, fits whole from a 360 px wide phone up (the font comes with the app, so the widths
+   hold on every phone); narrower than that it breaks rather than spilling out of its button */
+.cat span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 389px) { .cat { gap: 7px; padding: 8px 6px 8px 8px; font-size: 14px; } .cat svg { width: 20px; height: 20px; } }
+.cat.on { background: rgba(244, 114, 182, .17); border-color: var(--pink); }
+.cat:active, .np-x:active, .np-voice .play:active, .soon:active { filter: brightness(1.25); }
+.np-btns { display: flex; gap: 10px; }
+.np-btns .btn { flex: 1; }
+.np-btns .btn.ghost { flex: 0 0 auto; width: auto; background: transparent; border-color: transparent; box-shadow: none; color: var(--red); padding: 15px 18px; }
+.np-btns .btn.ghost.plain { color: var(--t1); }
+.btn.save { position: relative; overflow: hidden; }
+.btn.save i { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(255, 255, 255, .2); }      /* fills up as the silence goes on */
+.btn.save span { position: relative; }
+.np-x { flex: none; width: 40px; height: 40px; margin: -6px -6px 0 0; padding: 0; border: 0; border-radius: 50%; background: var(--raised); color: var(--t2); display: grid; place-items: center; }
+.np-x svg { width: 18px; height: 18px; }
+.np-voice {
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px 8px 8px; border-radius: 16px; background: var(--raised);
+  font: 500 15px/1.3 var(--font); color: var(--t2); font-variant-numeric: tabular-nums;
+}
+.np-voice .play { width: 44px; height: 44px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--pink); color: var(--pink-ink); display: grid; place-items: center; }
+.np-voice .play svg { width: 20px; height: 20px; }
+.np-voice .track { flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.np-voice .track i { display: block; height: 100%; width: 0; background: var(--pink); }
+.np-text { margin: 0; padding: 0 4px; font: 400 16px/1.45 var(--font); white-space: pre-wrap; overflow-wrap: anywhere; }
+.np-lock { display: flex; align-items: center; gap: 8px; padding: 0 4px; font: 400 13px/1.4 var(--font); color: var(--t3); }
+.np-lock svg { width: 16px; height: 16px; flex: none; }
+.np textarea {
+  width: 100%; min-height: 86px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--hair); background: var(--bg-app);
+  color: var(--t1); font: 400 16px/1.4 var(--font); resize: none; user-select: text; -webkit-user-select: text;
+}
+
+/* the notes in the menu, and how the sending goes */
+.nlist { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.nitem { display: flex; gap: 12px; align-items: center; width: 100%; padding: 12px 14px; border: 0; border-radius: 16px; background: var(--raised); text-align: left; color: var(--t1); }
+.nitem:active { filter: brightness(1.25); }
+.nitem .num { width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--pink); color: var(--pink-ink); font: 700 14px/30px var(--font); text-align: center; }
+.nitem .nt { min-width: 0; flex: 1; }
+.nitem .n1 { display: block; font: 500 16px/1.3 var(--font); }
+.nitem .n2 { display: block; font: 400 13px/1.4 var(--font); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nitem .nv { flex: none; display: flex; align-items: center; gap: 4px; color: var(--t2); font: 500 13px/1 var(--font); font-variant-numeric: tabular-nums; }
+.nitem .nv svg { width: 16px; height: 16px; }
+.sendline { display: flex; align-items: flex-start; gap: 8px; margin: 2px 4px 10px; font: 400 15px/1.4 var(--font); color: var(--t3); }
+.sendline::before { content: ''; flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--t3); }
+.sendline.ok::before { background: var(--green); }
+.sendline.wait::before { background: var(--amber); }
+
+/* the phone's name, on the start screen */
+.phonerow { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 12px 16px; border-radius: 16px; background: var(--raised); border: 1px solid var(--hair); }
+.phonerow label { font: 500 17px/1.35 var(--font); }
+.phonerow input {
+  width: 100%; min-height: 46px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--hair); background: var(--bg-app);
+  color: var(--t1); font: 400 17px/1.3 var(--font); user-select: text; -webkit-user-select: text;
+}
+.phonerow p { margin: 0; font: 400 13px/1.4 var(--font); color: var(--t3); }
+
 /* ---------------------------------------------------------------- landscape (phone across the dashboard) */
 @media (orientation: landscape) and (max-height: 560px) {
   .top { top: calc(var(--st) + 12px); left: calc(var(--sl) + 8px); right: auto; width: min(300px, 40vw); }
@@ -262,4 +377,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
   /* skip: bottom right, far below pause (the left column has the card, messages and the status line) */
   #btnSkip { position: fixed; z-index: 10; right: calc(var(--sr) + 12px); bottom: calc(var(--sb) + 10px); margin: 0; }
   .fade { height: calc(var(--sb) + 130px); }
+  /* the note card: the left column, as tall as it needs (it covers the turn card while open; the voice still speaks) */
+  .np { top: calc(var(--st) + 12px); bottom: auto; left: calc(var(--sl) + 8px); right: auto; width: min(361px, max(46vw, 340px)); max-height: calc(100% - var(--st) - var(--sb) - 22px); }
+  .np.out { transform: translateX(calc(-100% - 40px)); }
+  .np .cats { gap: 6px; }
+  .np .cat { min-height: 46px; gap: 8px; padding: 6px 8px; font-size: 14px; }
+  .np .cat svg { width: 20px; height: 20px; }
 }

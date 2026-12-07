@@ -57,9 +57,44 @@ time; the violet re-centre button (bottom right, shown only while the map is mov
 the car, and it also comes back by itself after 20 seconds.
 
 Menu: pause navigation (a break: GPS off, nothing recorded; continue when ready), continue from where I am,
-go back one turn, the missed list, send missed stretches / the driven track as GPX, the whole day on the map,
-practice drive (simulation), stop. The menu closes with a tap above it, its Close button, or by pulling
-it down (a short pull springs back).
+go back one turn, the day's notes (below), the missed list, send missed stretches / the driven track as GPX,
+the whole day on the map, practice drive (simulation), finish the day and send the report, stop. The menu
+closes with a tap above it, its Close button, or by pulling it down (a short pull springs back).
+
+## Driver notes
+
+The driver can leave a note at a spot on the route: a closed street, roadworks, a parking lot that can't be
+seen, a new lot, no lot, or anything else. The office gets it within seconds, with the place, the voice and
+the type, and searches all notes in Supabase (see `supabase/README.md`).
+
+- **The pink pin button** (bottom right) drops a pin where the car is (on the route line while the car is on
+  the route) and starts recording. Talk; it saves by itself after 8 seconds of quiet (at most 30 seconds),
+  or tap **შენახვა**. A type can be tapped while talking. **წაშლა** throws the note away. Without the
+  microphone (refused, or no answer in 12 seconds) the note is kept with its place and type only.
+- After saving, **შენიშვნა N შენახულია** offers **წაშლა** for 15 seconds, and a delete offers
+  **აღდგენა** (undo) for 15 seconds.
+- A tap on a pin, or on the note in the menu, opens the note: its voice, its text, the km and the street.
+  **ტექსტის დამატება** (typing) works only while the car stands still or navigation is paused; it
+  closes when the car moves off, keeping what was typed.
+- Coming back to a note's spot later in the day (another pass of the same street), a pink chip under the
+  turn card shows the note's type and how far it is, with one soft chime. A tap plays the note.
+- **ამ ტელეფონის სახელი** on the start screen (e.g. "მანქანა 2") goes with every note and report, so that
+  the office knows which car it came from.
+- Notes made on a practice drive are never sent, and go when the practice ends.
+
+Sending. Each note goes out 16 seconds after its last change (so that an undo never reaches the office),
+voice clip first. Without a connection it waits: 15 seconds, then less often, up to every 5 minutes, and at
+once when the connection comes back or the app is opened again. Nothing is lost when the app is closed: the
+notes are in the phone's storage, the voice clips in its database (IndexedDB). The menu shows what is still
+waiting (**გასაგზავნია: 2 · ინტერნეტის მოლოდინი**) and offers **ახლავე გაგზავნა** (send now).
+**დღის დასრულება და ანგარიშის გაგზავნა** (menu) sends the day report: driven km, coverage, the missed
+stretches, the number of notes, and the driven track and missed stretches as GPX. It also goes by itself
+when the route is driven to the end.
+
+Where they go is set in `js/config.js`: the Supabase project's address and its publishable key, now those of
+the project **sts-nav**. Both are public by design (the key can only send, never read back). Without them,
+notes stay on the phone and the menu says so. Each phone makes up its own secret key on first use, so that
+only that phone can change or delete what it sent; drivers don't sign in.
 
 ## How it works
 
@@ -124,6 +159,7 @@ node tests/plan_check.mjs day.gpx data/tbilisi-net.json       # wrong-way, banne
 timeout 300 node tests/drive_test.mjs day.gpx data/tbilisi-net.json   # whole-day simulated drives, pass/fail
 node tests/wayback_check.mjs day.gpx data/tbilisi-net.json    # a way back from every wrong street, pass/fail
 node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one drawing per instruction
+node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, day reports
 ```
 
 (`data/batumi-net.json` for a Batumi day.) `route_check` exits 1 unless the whole route is matched to the
@@ -140,7 +176,18 @@ coverage audit: every metre of the route must be either really driven or on the 
 ## Running it locally
 
 Any static server, e.g. `python3 -m http.server 8790`, then http://localhost:8790. The phone needs the
-app on an `https://` address for GPS (any static host works; nothing runs on a server).
+app on an `https://` address for GPS and the microphone (any static host works; the app itself runs nothing
+on a server, and only the driver notes go to Supabase).
+
+To try the notes without the real database:
+
+```bash
+node tests/mock_supabase.mjs 8765 8766
+```
+
+serves the app on http://localhost:8765, sending to a stand-in for the Supabase project on port 8766 that
+answers with the same checks and rules; http://localhost:8766/__mock/state shows what arrived.
+`tests/notes_test.mjs` uses the same stand-in.
 
 ## Credits
 

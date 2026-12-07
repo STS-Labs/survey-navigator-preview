@@ -112,6 +112,22 @@ export const STR = {
     timeLeft: (h, m) => (h ? `${h} h ${m} min` : `${m} min`),
     // voice choice (1.5.4)
     voiceLang: 'Voice', voiceNames: { ka: 'ქართული', en: 'English' },
+    // driver notes (1.14)
+    noteAdd: 'Add a note', notes: 'Notes', noteN: (n) => `Note ${n}`, noteAhead: 'Note ahead',
+    noteKinds: { closed: 'Street closed', works: 'Roadworks', hidden: 'Lot not visible', newlot: 'New parking lot', nolot: 'No parking lot', other: 'Other' },
+    recording: 'Recording: speak now', micAsk: 'Asking for the microphone…', noMic: 'No microphone: pick a type',
+    save: 'Save', del: 'Delete', cancel: 'Cancel', undo: 'Undo',
+    noteSaved: (n) => `Note ${n} saved`, notePractice: (n) => `Note ${n} saved (practice: not sent)`, noteDeleted: 'Note deleted',
+    today: 'Today', atKm: (k) => `at km ${k}`, listen: 'Listen',
+    addText: 'Add text', edit: 'Edit', onlyStopped: 'Typing only while stopped', textPh: 'What is here?',
+    notesNone: 'No notes on this route yet.', allNotes: 'All notes on the map',
+    noGpsNote: 'No GPS yet: the note cannot be placed on the map',
+    sendOff: 'Notes are kept on this phone: no server connected yet.',
+    sendAll: 'Everything sent.', sendWait: (n) => `To send: ${n}`, sendSoon: 'in a few seconds',
+    sendOffline: 'waiting for the internet', sendRetry: 'not sent yet, trying again', sending: 'sending…', sendNow: 'Send now',
+    finishDay: 'Finish the day and send the report',
+    reportSent: (t) => `Day report sent · ${t}`, reportWaiting: 'The day report goes out when there is internet',
+    phoneName: 'This phone’s name', phonePh: 'e.g. Car 2', phoneHint: 'Shown with each note and day report, so the office knows where it came from.',
   },
   ka: {
     appName: 'STS NAV',
@@ -220,6 +236,22 @@ export const STR = {
     timeLeft: (h, m) => (h ? `${h} სთ ${m} წთ` : `${m} წთ`),
     // voice choice (1.5.4)
     voiceLang: 'ხმის ენა', voiceNames: { ka: 'ქართული', en: 'English' },
+    // driver notes (1.14)
+    noteAdd: 'შენიშვნის დამატება', notes: 'შენიშვნები', noteN: (n) => `შენიშვნა ${n}`, noteAhead: 'შენიშვნა წინ',
+    noteKinds: { closed: 'ქუჩა დაკეტილია', works: 'გზის რემონტი', hidden: 'ავტოსადგომი არ ჩანს', newlot: 'ახალი ავტოსადგომი', nolot: 'ავტოსადგომი არ არის', other: 'სხვა' },
+    recording: 'იწერება — ისაუბრეთ', micAsk: 'მიკროფონის ნებართვა…', noMic: 'მიკროფონი მიუწვდომელია: აირჩიეთ ტიპი',
+    save: 'შენახვა', del: 'წაშლა', cancel: 'გაუქმება', undo: 'აღდგენა',
+    noteSaved: (n) => `შენიშვნა ${n} შენახულია`, notePractice: (n) => `შენიშვნა ${n} შენახულია (ვარჯიში: არ გაიგზავნება)`, noteDeleted: 'შენიშვნა წაიშალა',
+    today: 'დღეს', atKm: (k) => `${k} კმ-ზე`, listen: 'მოსმენა',
+    addText: 'ტექსტის დამატება', edit: 'შეცვლა', onlyStopped: 'წერა — მხოლოდ გაჩერებისას', textPh: 'რა არის აქ?',
+    notesNone: 'ამ მარშრუტზე შენიშვნები ჯერ არ არის.', allNotes: 'ყველა შენიშვნა რუკაზე',
+    noGpsNote: 'GPS ჯერ არ არის: შენიშვნას რუკაზე ვერ დავამაგრებთ',
+    sendOff: 'შენიშვნები ამ ტელეფონზე ინახება: სერვერი ჯერ არ არის მიერთებული.',
+    sendAll: 'ყველაფერი გაგზავნილია.', sendWait: (n) => `გასაგზავნია: ${n}`, sendSoon: 'რამდენიმე წამში',
+    sendOffline: 'ინტერნეტის მოლოდინი', sendRetry: 'ჯერ ვერ გაიგზავნა, ისევ ვცდით', sending: 'იგზავნება…', sendNow: 'ახლავე გაგზავნა',
+    finishDay: 'დღის დასრულება და ანგარიშის გაგზავნა',
+    reportSent: (t) => `დღის ანგარიში გაიგზავნა · ${t}`, reportWaiting: 'დღის ანგარიში გაიგზავნება, როცა ინტერნეტი იქნება',
+    phoneName: 'ამ ტელეფონის სახელი', phonePh: 'მაგ. მანქანა 2', phoneHint: 'ჩანს ყოველ შენიშვნასა და დღის ანგარიშთან, რომ ოფისმა იცოდეს, საიდან მოვიდა.',
   },
 };
 

@@ -40,6 +40,7 @@
       <div class="pills">
         <div id="thenChip" class="pill glass then" hidden><span id="thenLabel"></span><span class="then-icon" id="thenIcon"></span></div>
       </div>
+      <button id="soon" class="soon glass" hidden><span class="sp" id="soonPin"></span><span class="lbl" id="soonLbl"></span><span class="more" id="soonMore" hidden></span><b id="soonDist"></b></button>
       <div id="gpsHelp" class="glass gpshelp" hidden>
         <div class="gh-head"><span class="gh-icon" id="ghIcon"></span><div class="gh-title" id="ghTitle"></div></div>
         <div class="gh-text" id="ghText"></div>
@@ -58,7 +59,10 @@
     <div class="dock" id="dock">
       <div class="dock-row">
         <button id="btnSkip" class="round glass" aria-label="Skip"></button>
-        <button id="btnRecenter" class="round accent" hidden aria-label="Back to the car"></button>
+        <div class="dock-right">
+          <button id="btnRecenter" class="round accent" hidden aria-label="Back to the car"></button>
+          <button id="btnNote" class="round glass notebtn" aria-label="Add a note"></button>
+        </div>
       </div>
       <div id="toast" class="glass toast" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
       <div id="simBar" class="glass simbar" hidden>
@@ -66,6 +70,8 @@
         <div class="sim-btns"><button id="simMiss"></button><button id="simStop"></button></div>
       </div>
     </div>
+    <!-- A driver note: recording it, reading it, typing in it -->
+    <section id="np" class="np glass out" hidden aria-live="polite"></section>
     <footer class="bottom" id="bottom">
       <div class="status">
         <div class="st-line"><span id="stTime" class="st-time"></span><i>•</i><span id="stKm" class="st-km"></span><i>•</i><span id="stEnd" class="st-end"></span></div>

@@ -1,0 +1,175 @@
+// A stand-in for the team's Supabase project, for checking how the app sends driver notes without touching the
+// real one. It answers the three functions and the two buckets the way supabase/migrations/ sets them up:
+// the same checks on every field, uploads only under the allowed names and types, no replacing a file
+// (a second upload is refused as a duplicate), and a note or report changed only by the phone that sent it.
+//
+//   node tests/mock_supabase.mjs [appPort] [apiPort]
+// serves the app on http://localhost:<appPort> (default 8765) with js/config.js pointing at the stand-in on
+// <apiPort> (default 8766). What arrived: GET /__mock/state. Make the next requests fail:
+// POST /__mock/fail {"mode": "net" | "status", "status": 503, "count": 1}.
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const MOCK_KEY = 'sb_publishable_mock_0123456789abcdefghij';
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const BUCKETS = {
+  clips: { limit: 5242880, types: ['audio/mp4', 'audio/aac', 'audio/x-m4a', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav'], name: new RegExp(`^${UUID}\\.(m4a|mp4|aac|webm|ogg|mp3|wav)$`) },
+  tracks: { limit: 20971520, types: ['application/gpx+xml', 'application/xml', 'text/xml'], name: new RegExp(`^${UUID}-(driven|missed)\\.gpx$`) },
+};
+const KINDS = ['street_closed', 'roadworks', 'lot_not_visible', 'new_lot', 'no_lot', 'other'];
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-client-info, x-upsert, cache-control',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+};
+
+class PgError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const hashOf = (key) => {
+  if (typeof key !== 'string' || key.length < 32 || key.length > 128) throw new PgError(400, '22023', 'The phone key must be 32 to 128 characters.');
+  return createHash('sha256').update(key, 'utf8').digest('hex');
+};
+const check = (ok, what) => { if (!ok) throw new PgError(400, '23514', `new row violates check constraint "${what}"`); };
+const len = (v, max) => v == null || String(v).length <= max;
+const num = (v) => v == null || (typeof v === 'number' && Number.isFinite(v));
+
+export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = {}) {
+  const state = { notes: new Map(), reports: new Map(), files: new Map(), log: [], fail: null };
+
+  const rpc = {
+    save_note({ note: r, device_key }) {
+      const h = hashOf(device_key);
+      check(r && new RegExp(`^${UUID}$`).test(r.id), 'id is a uuid');
+      check(!Number.isNaN(Date.parse(r.created_at)), 'created_at');
+      check(typeof r.route === 'string' && r.route.length > 0 && r.route.length <= 120, 'route');
+      check(typeof r.lat === 'number' && r.lat >= -90 && r.lat <= 90 && typeof r.lon === 'number' && r.lon >= -180 && r.lon <= 180, 'lat/lon');
+      check(r.kind == null || KINDS.includes(r.kind), 'notes_kind_check');
+      check(len(r.body, 2000) && len(r.street, 200) && len(r.phone, 60) && len(r.clip_path, 80), 'lengths');
+      check(r.clip_seconds == null || (r.clip_seconds >= 0 && r.clip_seconds <= 600), 'clip_seconds');
+      check(num(r.route_km) && num(r.accuracy_m) && num(r.heading_deg) && num(r.speed_kmh), 'numbers');
+      const old = state.notes.get(r.id);
+      if (old && old.device_hash !== h) throw new PgError(401, '42501', 'This note was sent from another phone.');
+      const row = old
+        ? { ...old, phone: r.phone, kind: r.kind, body: r.body, clip_path: r.clip_path ?? old.clip_path, clip_seconds: r.clip_seconds ?? old.clip_seconds, updated_at: new Date().toISOString(), saves: old.saves + 1 }
+        : { ...r, device_hash: h, received_at: new Date().toISOString(), status: 'new', deleted_at: null, saves: 1 };
+      state.notes.set(r.id, row);
+    },
+    delete_note({ note_id, device_key }) {
+      const h = hashOf(device_key), n = state.notes.get(note_id);
+      if (n && n.device_hash === h && !n.deleted_at) n.deleted_at = new Date().toISOString();
+    },
+    save_day_report({ report: r, device_key }) {
+      const h = hashOf(device_key);
+      check(r && new RegExp(`^${UUID}$`).test(r.id), 'id is a uuid');
+      check(typeof r.route === 'string' && r.route.length > 0 && r.route.length <= 120, 'route');
+      check(!Number.isNaN(Date.parse(r.finished_at)), 'finished_at');
+      check(r.finished_how == null || ['arrived', 'by_hand'].includes(r.finished_how), 'finished_how');
+      check(r.covered_pct == null || (r.covered_pct >= 0 && r.covered_pct <= 100), 'covered_pct');
+      check(len(r.track_path, 80) && len(r.missed_path, 80) && len(r.phone, 60), 'lengths');
+      const old = state.reports.get(r.id);
+      if (old && old.device_hash !== h) throw new PgError(401, '42501', 'This report was sent from another phone.');
+      state.reports.set(r.id, { ...r, device_hash: h, received_at: new Date().toISOString() });
+    },
+  };
+
+  const send = (res, status, body) => {
+    res.writeHead(status, { ...CORS, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) });
+    res.end(body === undefined ? '' : JSON.stringify(body));
+  };
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    if (req.method === 'OPTIONS') { res.writeHead(200, CORS); res.end(); return; }
+    if (url.pathname === '/__mock/state') {
+      return send(res, 200, { notes: [...state.notes.values()], reports: [...state.reports.values()],
+        files: [...state.files.entries()].map(([k, f]) => ({ path: k, type: f.type, size: f.data.length })), log: state.log });
+    }
+    if (url.pathname === '/__mock/fail') { state.fail = JSON.parse(body.toString() || 'null'); return send(res, 200, { ok: true }); }
+
+    const entry = { method: req.method, path: url.pathname, at: Date.now() };
+    state.log.push(entry);
+    if (state.fail && state.fail.count > 0) {
+      state.fail.count--;
+      entry.result = 'failed: ' + state.fail.mode;
+      if (state.fail.mode === 'net') { req.socket.destroy(); return; }
+      return send(res, state.fail.status || 503, { message: 'Service Unavailable' });
+    }
+    if (req.headers.apikey !== key) { entry.result = 401; return send(res, 401, { message: 'Invalid API key' }); }
+    if (req.method !== 'POST') { entry.result = 405; return send(res, 405, { message: 'POST only here' }); }
+
+    const fn = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/);
+    if (fn) {
+      if (!rpc[fn[1]]) { entry.result = 404; return send(res, 404, { code: 'PGRST202', message: `Could not find the function public.${fn[1]}` }); }
+      try {
+        const args = JSON.parse(body.toString() || '{}');
+        entry.args = args;
+        rpc[fn[1]](args);
+        entry.result = 204;
+        return send(res, 204);
+      } catch (e) {
+        entry.result = e.status || 400;
+        return send(res, e.status || 400, { code: e.code || '22P02', message: e.message, details: null, hint: null });
+      }
+    }
+    const obj = url.pathname.match(/^\/storage\/v1\/object\/([^/]+)\/(.+)$/);
+    if (obj) {
+      const [, bucket, name] = obj, b = BUCKETS[bucket], type = String(req.headers['content-type'] || '').split(';')[0].trim();
+      entry.file = `${bucket}/${name}`;
+      if (!b) { entry.result = 400; return send(res, 400, { statusCode: '404', error: 'Bucket not found', message: 'Bucket not found' }); }
+      if (!b.name.test(name)) { entry.result = 403; return send(res, 403, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' }); }
+      if (!b.types.includes(type)) { entry.result = 400; return send(res, 400, { statusCode: '415', error: 'invalid_mime_type', message: `mime type ${type} is not supported` }); }
+      if (body.length > b.limit) { entry.result = 413; return send(res, 413, { statusCode: '413', error: 'Payload too large', message: 'The object exceeded the maximum allowed size' }); }
+      if (state.files.has(entry.file)) {
+        entry.result = duplicateStatus;
+        return send(res, duplicateStatus, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
+      }
+      state.files.set(entry.file, { type, data: body });
+      entry.result = 200;
+      return send(res, 200, { Key: entry.file, Id: crypto.randomUUID() });
+    }
+    entry.result = 404;
+    send(res, 404, { message: 'no such address' });
+  });
+
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => {
+    const url = `http://localhost:${server.address().port}`;
+    resolve({ url, key, state, server, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) });
+  }));
+}
+
+// The app itself, from this repository, with js/config.js pointing at the stand-in
+export function startApp({ port, apiUrl, key = MOCK_KEY }) {
+  const root = normalize(join(fileURLToPath(new URL('.', import.meta.url)), '..'));
+  const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2', '.gpx': 'application/gpx+xml', '.m4a': 'audio/mp4', '.svg': 'image/svg+xml' };
+  const server = createServer(async (req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (path === '/js/config.js') {
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+      res.end(`export const SUPABASE_URL = ${JSON.stringify(apiUrl)};\nexport const SUPABASE_KEY = ${JSON.stringify(key)};\n`);
+      return;
+    }
+    const file = normalize(join(root, path === '/' ? 'index.html' : path));
+    if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
+    try {
+      const data = await readFile(file);
+      res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      res.end(data);
+    } catch { res.writeHead(404); res.end('not found'); }
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const appPort = Number(process.argv[2]) || 8765, apiPort = Number(process.argv[3]) || 8766;
+  const api = await startMock({ port: apiPort });
+  await startApp({ port: appPort, apiUrl: api.url });
+  console.log(`app: http://localhost:${appPort}   stand-in database: ${api.url}/__mock/state`);
+}

@@ -2,12 +2,14 @@
 import { prepare, parseGpx, Navigator, slice, pointAt, hashText, bearing, angleDiff } from './core.js';
 import { SimCar } from './sim.js';
 import { STR, speech } from './i18n.js';
-import { arrowSvg, UI, CAR_SVG } from './icons.js';
+import { arrowSvg, UI, CAR_SVG, pinSvg, glyphSvg } from './icons.js';
 import { SURVEY_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
+import { createNotes, idbFiles, NOTE_KINDS } from './notes.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.13.1 (7 Dec 2026)';
+const APP_VERSION = '1.14.0 (8 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 const NETS = [
@@ -39,6 +41,12 @@ if (settings.voiceLang !== 'en') settings.voiceLang = 'ka';
 const saveSettings = () => store.set(K.settings, settings);
 const T = STR.ka;
 
+// Driver notes: kept on this phone, sent to the team's database when there is a connection (js/notes.js)
+const notes = createNotes({
+  url: SUPABASE_URL, key: SUPABASE_KEY, storage: store, files: idbFiles(),
+  fetch: (...a) => fetch(...a), online: () => navigator.onLine !== false,
+});
+
 /* ------------------------------------------------------------------ app state */
 
 let netCache = { url: null, promise: null };    // one city's street data in memory at a time
@@ -52,6 +60,7 @@ let lastSnap = null, lastRawFix = null, lastFixReal = 0, cov = null, covAt = 0, 
 let trace = [], moving = { secs: 0, dist: 0, prev: null };
 let toastTimer = null, paused = false, easeUntil = 0;
 let dayPickerOpen = false;
+let rec = null, panel = null;   // the note being recorded; the note card on screen ({ mode, id, edit })
 
 /* ------------------------------------------------------------------ street map + route */
 
@@ -114,7 +123,7 @@ function renderHome(msg = '') {
   const foot = `<p class="credits">${T.about} · ${T.version} ${APP_VERSION}</p>`;
   const picker = `<section id="dayChoices" ${dayPickerOpen ? '' : 'hidden'}><h1 class="title">${T.chooseDay}</h1>${dayTiles()}</section>`;
   if (!day) {
-    h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${voiceRow()}${foot}</div>`;
+    h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${voiceRow()}${phoneRow()}${foot}</div>`;
   } else {
     const r = day.route, prog = savedProgress();
     const started = prog && prog.along > 20;
@@ -130,13 +139,13 @@ function renderHome(msg = '') {
           <p class="meta">${T.stats((r.total / 1000).toFixed(1), r.maneuvers.length - 1)}</p>
           <p class="meta small">${day.net ? T.matched((r.matched * 100).toFixed(1)) : `<span class="warn">${T.notMatched}</span>`}</p></div>
         <canvas class="mini-map" id="miniMap"></canvas>
-        ${progHtml}
+        ${progHtml}${homeSendHtml()}
         <button class="btn primary" id="hStart">${started ? T.continueNav : T.start}</button>
         ${started ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}
         <button class="btn" id="hChooseDay" aria-expanded="${dayPickerOpen}" aria-controls="dayChoices">${T.chooseDay}</button>
         <button class="btn quiet" id="hOpen">${T.openAnother}</button>
       </div>
-      ${voiceRow()}${picker}${foot}</div>`;
+      ${voiceRow()}${phoneRow()}${picker}${foot}</div>`;
     drawMiniMap($('miniMap'));
     $('hStart').onclick = () => startNav({});
     if (started) $('hRestart').onclick = () => { if (confirm(T.restartConfirm)) startNav({ restart: true }); };
@@ -149,6 +158,11 @@ function renderHome(msg = '') {
   }
   $('hOpen').onclick = () => $('file').click();
   bindVoiceRow(h);
+  const phone = $('hPhone');
+  if (phone) {
+    phone.onchange = () => notes.setPhone(phone.value);
+    phone.onkeydown = (e) => { if (e.key === 'Enter') phone.blur(); };
+  }
   h.querySelectorAll('[data-day]').forEach((button) => {
     button.onclick = () => chooseSurveyDay(Number(button.dataset.day));
   });
@@ -478,14 +492,25 @@ function setHead(coords) {
   map.getSource('manhead').setData({ type: 'Feature', geometry: { type: 'Point', coordinates: b }, properties: { b: bearing(x1, y1, x2, y2) } });
 }
 
-function applyPadding() {
-  if (!map) return;
+function mapPadding() {
   const land = innerWidth > innerHeight && innerHeight < 560;
-  const bottomH = ($('bottom') && !$('navUi').hidden) ? Math.max(20, innerHeight - $('bottom').getBoundingClientRect().top + 16) : 20;
-  const pad = land
-    ? { top: Math.round(innerHeight * 0.45), bottom: 20, left: Math.min(446, innerWidth * 0.48 + 16), right: 0 }
-    : { top: Math.round(innerHeight * 0.44), bottom: bottomH, left: 0, right: 0 };
-  map.setPadding(pad);
+  if (land) return { top: Math.round(innerHeight * 0.45), bottom: 20, left: Math.min(446, innerWidth * 0.48 + 16), right: 0 };
+  const shown = $('bottom') && !$('navUi').hidden;
+  // A note's card is open: the car goes between the turn card and the note card
+  if (shown && panel && !$('np').hidden) {
+    const gap = Math.max(0, innerHeight - $('bottom').getBoundingClientRect().bottom);
+    const top = Math.round($('banner').getBoundingClientRect().bottom + 24), bottom = Math.round($('np').offsetHeight + gap + 24);
+    if (top + bottom < innerHeight - 60) return { top, bottom, left: 0, right: 0 };
+  }
+  const bottomH = shown ? Math.max(20, innerHeight - $('bottom').getBoundingClientRect().top + 16) : 20;
+  return { top: Math.round(innerHeight * 0.44), bottom: bottomH, left: 0, right: 0 };
+}
+function applyPadding() { if (map) map.setPadding(mapPadding()); }
+// The same, gliding there (when a note's card comes or goes)
+function glidePadding() {
+  if (!map || !mapReady) return;
+  easeUntil = performance.now() + 380;
+  map.easeTo({ padding: mapPadding(), duration: 350 });
 }
 
 function setFollow(on) {
@@ -542,6 +567,7 @@ function moveTo(lon, lat, brg, zoom, dur) {
   view.t0 = performance.now(); view.dur = dur;
 }
 function tick(now) {
+  if (rec) recTick(now);
   if (view.to && map) {
     const k = clamp((now - view.t0) / view.dur, 0, 1), f = view.from, t = view.to;
     const cur = { lon: f.lon + (t.lon - f.lon) * k, lat: f.lat + (t.lat - f.lat) * k, brg: (f.brg + angleDiff(f.brg, t.brg) * k + 360) % 360, zoom: f.zoom + (t.zoom - f.zoom) * k };
@@ -572,10 +598,13 @@ function startNav({ restart = false, along = null }) {
     setFollow(true);
     if (settings.showAll) showWholeDay();
     refreshCoverage(true);
+    renderPins();
   });
 }
 
 function stopNav() {
+  if (rec) finishNote(true);
+  closePanel(); hideSoon();
   stopGps(); stopSim(false); saveProgress(); saveTrace();
   hideGpsHelp(); setPaused(false);
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
@@ -705,7 +734,7 @@ function onEvent(e) {
     toast(T.skipped(T.dist(e.meters)), T.goBack, () => { if (nav.undoSkip()) rerender(nav.snapshot()); });
     refreshCoverage(true);
   }
-  if (e.type === 'done') { speak(e); refreshCoverage(true); saveProgress(); setTimeout(openMenu, 1500); }
+  if (e.type === 'done') { speak(e); refreshCoverage(true); saveProgress(); dayReport('arrived'); setTimeout(openMenu, 1500); }
 }
 
 function kindText(m) {
@@ -822,6 +851,8 @@ function render(snap, fix, dur) {
   // Status line and progress
   renderStatus(snap.along);
   renderGpsChip();
+  renderSoon(snap);
+  watchEditLock();
 }
 
 function refreshCoverage(now = false) {
@@ -901,6 +932,8 @@ function setPaused(on) {
   b.innerHTML = on ? UI.play : UI.pause;
   b.classList.toggle('glass', !on); b.classList.toggle('accent', on);
   b.setAttribute('aria-label', on ? T.resumeNav : T.pauseNav);
+  if (on) hideSoon();
+  watchEditLock();
 }
 
 function pauseNav() {
@@ -993,13 +1026,20 @@ $('sheetBack').onclick = () => closeMenu();
 
 function openMenu() {
   if (!nav) return;
+  if (rec) finishNote(true);                          // a recording is kept as it is
   const c = nav.coverage();
   cov = c;
+  const mine = routeNotes().filter((n) => !n.pending).reverse(), st = notes.state(), rep = reportLine();
   const sh = $('sheet');
   sh.innerHTML = `<div class="grab-zone"><div class="grab"></div></div>
     ${paused ? `<button class="item accent" id="mResume">${UI.play}<span>${T.resumeNav}</span></button>` : `<button class="item accent" id="mPause">${UI.pause}<span>${T.pauseNav}</span></button>`}
     <button class="item" id="mHere">${UI.gps}<span>${T.fromHere}</span></button>
     <button class="item" id="mBack">${T.backTurn}</button>
+    <h3>${T.notes} (${mine.length})</h3>
+    ${mine.length ? `<ul class="nlist">${mine.slice(0, 40).map((n) => `<li><button class="nitem" data-note="${esc(n.id)}"><span class="num">${n.n}</span><span class="nt"><span class="n1">${esc(noteTitle(n))}</span><span class="n2">${esc(noteWhen(n))}${n.street ? ' · ' + esc(n.street) : ''}</span></span>${n.clip ? `<span class="nv">${UI.mic}${mmss(n.clip.dur)}</span>` : ''}</button></li>`).join('')}</ul>` : `<div class="note">${T.notesNone}</div>`}
+    ${sendLineHtml()}
+    ${mine.length ? `<button class="item" id="mAllNotes">${T.allNotes}</button>` : ''}
+    ${st.configured && st.notes + st.reports ? `<button class="item" id="mSendNow">${T.sendNow}</button>` : ''}
     <h3>${T.missedTitle}</h3>
     ${c.missed.length ? `<ul class="missed-list">${c.missed.map(([a, b], i) => `<li><b>${i + 1}.</b> ${T.missedAt((a / 1000).toFixed(2), T.dist(b - a))}</li>`).join('')}</ul>` : `<div class="note">${T.missedNone}</div>`}
     <button class="item" id="mShareMissed" ${c.missed.length ? '' : 'disabled'}>${T.shareMissed}</button>
@@ -1007,6 +1047,7 @@ function openMenu() {
     <button class="item" id="mAll">${settings.showAll ? '✓ ' : ''}${T.showAll}</button>
     ${voiceRow()}
     <button class="item" id="mSim">${sim ? T.stopSim : T.simulate}</button>
+    ${sim ? '' : `${rep ? `<div class="note" data-report>${esc(rep)}</div>` : ''}<button class="item" id="mFinish">${T.finishDay}</button>`}
     <button class="item danger" id="mEnd">${T.endNav}</button>
     <button class="item" id="mClose">${T.close}</button>`;
   showSheet();
@@ -1021,7 +1062,482 @@ function openMenu() {
   $('mSim').onclick = () => { closeMenu(); if (paused) setPaused(false); if (sim) stopSim(true); else startSim(); };
   $('mEnd').onclick = () => { closeMenu(); stopNav(); };
   $('mClose').onclick = () => closeMenu();
+  sh.querySelectorAll('[data-note]').forEach((b) => {
+    b.onclick = () => { const n = notes.byId(b.dataset.note); closeMenu(); if (n) { openPanel('view', n); flyToNote(n); } };
+  });
+  if ($('mAllNotes')) $('mAllNotes').onclick = () => { closeMenu(); showAllNotes(); };
+  if ($('mSendNow')) $('mSendNow').onclick = () => notes.flush(true);
+  if ($('mFinish')) $('mFinish').onclick = () => { closeMenu(); finishDay(); };
 }
+
+/* ------------------------------------------------------------------ driver notes (1.14): one tap, then talk */
+
+// The pink button records a note where the car is: the place is kept at once, the driver talks (the recording
+// ends after 8 s of quiet, or at 30 s), and may tap a type. Typing opens only while the car stands still.
+// Each note is a pin on the map; a note coming up on the route shows under the turn card. Notes are sent to
+// the team's database by js/notes.js; notes from a practice drive are not, and go when it ends.
+const REC_IDLE = 8, REC_MAX = 30;                // seconds of quiet that end a recording; its longest
+const pins = new Map(), reminded = new Set(), passCache = new Map(), clipCache = new Map();
+let passFor = null, soonNote = null, player = null;
+
+const two = (n) => String(n).padStart(2, '0');
+const hhmm = (t) => { const d = new Date(t); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+const mmss = (s) => `${Math.floor(s / 60)}:${two(Math.floor(s % 60))}`;
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const whenText = (t) => { const d = new Date(t); return sameDay(t, Date.now()) ? hhmm(t) : `${two(d.getDate())}.${two(d.getMonth() + 1)} ${hhmm(t)}`; };
+const routeNotes = () => (day ? notes.forRoute(day.hash) : []);
+const noteTitle = (n) => (n.cat ? T.noteKinds[n.cat] : T.noteN(n.n));
+const noteWhen = (n) => `${sameDay(n.t, Date.now()) ? `${T.today} ${hhmm(n.t)}` : whenText(n.t)}${n.km != null ? ' · ' + T.atKm(n.km.toFixed(2)) : ''}`;
+const canEdit = () => paused || !nav || !nav.lastFix || (nav.speed || 0) < 1;      // typing: only standing still
+
+// Short sounds of their own: rising when the recording starts, falling when a note is kept, a soft chime
+// when a note comes up on the route
+const SND = {
+  start: [[660, 0, 0.13], [880, 0.14, 0.18]],
+  saved: [[880, 0, 0.13], [660, 0.14, 0.2]],
+  soon: [[1046, 0, 0.55, 0.22], [1318, 0.13, 0.7, 0.16]],
+};
+function tones(list) {
+  if (settings.muted || !audioCtx) return;
+  try {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t0 = audioCtx.currentTime + 0.01;
+    for (const [hz, at, len, vol = 0.4] of list) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = hz;
+      g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+      o.connect(g).connect(audioCtx.destination); o.start(t0 + at); o.stop(t0 + at + len + 0.03);
+    }
+  } catch { /* no sound */ }
+}
+
+// The street the car is on: the name of the last turn passed
+function streetAt(along) {
+  let name = '';
+  for (const m of nav.man) {
+    if (m.along > along + 1) break;
+    const s = m.kind === 'arrive' ? '' : streetText(m);
+    if (s) name = s;
+  }
+  return name;
+}
+
+// Where the car is now, as drawn: on the route line while on it, the GPS position otherwise
+function carHere() {
+  if (!nav || !day || !lastRawFix) return null;
+  const snap = lastSnap, on = !!snap && (snap.mode === 'route' || snap.mode === 'done');
+  const [x, y] = on ? pointAt(day.route, snap.along) : [lastRawFix.x, lastRawFix.y];
+  const [lat, lon] = day.proj.toLL(x, y);
+  return {
+    lat: +lat.toFixed(6), lon: +lon.toFixed(6), acc: lastRawFix.acc == null ? null : Math.round(lastRawFix.acc),
+    brg: nav.heading == null ? null : Math.round(nav.heading), speed: nav.speed == null ? null : Math.round(nav.speed * 10) / 10,
+    km: on ? Math.round(snap.along / 10) / 100 : null, street: on ? streetAt(snap.along) : '',
+  };
+}
+
+// iPhone: the page's sound is "playback" (the voice speaks with the ring switch on silent), but a
+// microphone needs "play-and-record" while a note is being recorded
+function recordingSession(on) {
+  try { if (navigator.audioSession) navigator.audioSession.type = on ? 'play-and-record' : 'playback'; } catch { /* not this phone */ }
+}
+
+async function startNote() {
+  if (rec) { finishNote(true); return; }
+  if (screen !== 'nav' || !day) return;
+  const here = carHere();
+  if (!here) { toast(T.noGpsNote); return; }
+  closeMenu(); unlockSound();
+  if (panel) closePanel();
+  const note = notes.add({ rh: day.hash, route: day.name, ...here, ...(sim ? { sim: true } : {}) });
+  addPin(note, true);
+  const r = rec = { note, t0: performance.now(), touched: performance.now(), mode: 'ask', chunks: [], level: 0 };
+  openPanel('rec', note);
+  tones(SND.start);
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) throw new Error('no recorder here');
+    recordingSession(true);
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (rec !== r || r.mode !== 'ask') {               // too late: saved already, or gone on without the microphone
+      stream.getTracks().forEach((t) => t.stop());
+      if (!rec) recordingSession(false);
+      return;
+    }
+    r.stream = stream;
+    r.recorder = new MediaRecorder(stream);
+    r.recorder.ondataavailable = (e) => { if (e.data && e.data.size) r.chunks.push(e.data); };
+    r.recorder.start(250);
+    if (audioCtx) {
+      try { r.src = audioCtx.createMediaStreamSource(stream); r.an = audioCtx.createAnalyser(); r.an.fftSize = 512; r.buf = new Uint8Array(r.an.fftSize); r.src.connect(r.an); }
+      catch { r.an = null; }
+    }
+    recMode(r, 'mic');
+  } catch (e) {
+    console.warn('no microphone:', e && e.message);
+    if (rec === r && r.mode === 'ask') recMode(r, 'nomic');
+    if (rec !== r || !r.stream) recordingSession(false);
+  }
+}
+
+// From asking for the microphone to recording (or, without one, to picking a type): the clock starts now
+function recMode(r, mode) {
+  r.mode = mode;
+  r.t0 = r.touched = performance.now();
+  const hint = $('npHint');
+  if (hint) { hint.textContent = mode === 'nomic' ? T.noMic : T.recording; hint.classList.toggle('warn', mode === 'nomic'); }
+  const tm = $('npTimeBox'); if (tm) tm.classList.toggle('wait', mode !== 'mic');
+}
+
+function recTick(now) {
+  const r = rec;
+  if (r.mode === 'ask' && now - r.t0 > 12000) recMode(r, 'nomic');     // the microphone question was left unanswered
+  const el = (now - r.t0) / 1000;
+  let lvl = 0;
+  if (r.mode === 'mic' && r.an) {
+    r.an.getByteTimeDomainData(r.buf);
+    let sum = 0;
+    for (const b of r.buf) { const x = (b - 128) / 128; sum += x * x; }
+    lvl = Math.min(1, Math.sqrt(sum / r.buf.length) * 5);
+  } else if (r.mode === 'mic') lvl = el < 6 ? 0.5 : 0;                 // no level to read: give the driver time to talk
+  if (lvl > 0.2) r.touched = now;                                      // talking keeps the recording open
+  r.level = r.level * 0.4 + lvl * 0.6;
+  document.querySelectorAll('#npMeter b').forEach((b, i) => {
+    b.style.height = (clamp(r.level * (0.55 + 0.9 * Math.abs(Math.sin(now / 90 + i * 1.7))), 0.12, 1) * 100).toFixed(0) + '%';
+  });
+  const t = $('npTime'); if (t) t.textContent = r.mode === 'mic' ? mmss(el) : '0:00';
+  const idle = (now - r.touched) / 1000;
+  const fill = $('npFill'); if (fill) fill.style.width = (r.mode === 'ask' ? 0 : clamp(idle / REC_IDLE, 0, 1) * 100).toFixed(1) + '%';
+  if (r.mode !== 'ask' && (idle >= REC_IDLE || el >= REC_MAX)) finishNote(true);
+}
+
+async function finishNote(keep) {
+  const r = rec;
+  if (!r) return;
+  rec = null;
+  const note = r.note;
+  const dur = r.mode === 'mic' ? Math.max(1, Math.round((performance.now() - r.t0) / 1000)) : 0;
+  let blob = null;
+  if (r.recorder && r.recorder.state !== 'inactive') {
+    blob = await new Promise((res) => {
+      const done = () => res(r.chunks.length ? new Blob(r.chunks, { type: r.recorder.mimeType || 'audio/mp4' }) : null);
+      r.recorder.onstop = done;
+      setTimeout(done, 2000);                          // a recorder that never says it stopped
+      try { r.recorder.stop(); } catch { done(); }
+    });
+  }
+  if (r.stream) r.stream.getTracks().forEach((t) => t.stop());          // the microphone is let go at once
+  try { if (r.src) r.src.disconnect(); } catch { /* gone */ }
+  recordingSession(false);
+  if (panel && panel.id === note.id) closePanel();
+  if (!keep) { removeNote(note.id); toast(T.noteDeleted); return; }
+  const kept = await notes.finish(note.id, { blob: keep ? blob : null, dur });
+  if (!kept) { removePin(note.id); return; }           // gone meanwhile (the practice drive ended)
+  refreshPin(kept);
+  tones(SND.saved);
+  toast(kept.sim ? T.notePractice(kept.n) : T.noteSaved(kept.n), T.del, () => removeNote(kept.id, true));
+}
+
+function removeNote(id, undo = false) {
+  notes.remove(id);
+  removePin(id);
+  if (panel && panel.id === id) closePanel();
+  if (undo) toast(T.noteDeleted, T.undo, () => { const n = notes.restore(id); if (n) addPin(n, true); });
+}
+
+/* pins */
+
+function addPin(note, drop) {
+  if (!mapReady || pins.has(note.id)) return;
+  const el = document.createElement('div');
+  el.className = 'pin' + (drop ? ' drop' : '') + (note.pending ? ' rec' : '') + (sameDay(note.t, Date.now()) ? '' : ' old');
+  el.innerHTML = pinSvg(note.cat) + '<span class="halo"></span>';
+  el.setAttribute('role', 'button'); el.setAttribute('aria-label', T.noteN(note.n));
+  el.addEventListener('click', (e) => { e.stopPropagation(); const n = notes.byId(note.id); if (n && !rec) openPanel('view', n); });
+  pins.set(note.id, new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([note.lon, note.lat]).addTo(map));
+}
+function removePin(id) {
+  const mk = pins.get(id);
+  if (mk) { mk.remove(); pins.delete(id); }
+}
+function refreshPin(note) {
+  const mk = pins.get(note.id);
+  if (!mk) return;
+  const el = mk.getElement();
+  el.classList.remove('drop');
+  el.classList.toggle('rec', !!note.pending);
+  el.querySelector('svg').outerHTML = pinSvg(note.cat);
+}
+// The pins of this route's notes, and no others
+function renderPins() {
+  if (!mapReady) return;
+  const want = new Map(routeNotes().map((n) => [n.id, n]));
+  for (const id of [...pins.keys()]) if (!want.has(id)) removePin(id);
+  for (const n of want.values()) addPin(n, false);
+}
+function markSelected(id) { for (const [k, mk] of pins) mk.getElement().classList.toggle('sel', k === id); }
+
+/* a note coming up on the route */
+
+// Where the route passes a note: the along-distance of each pass within 20 m
+function passesOf(n) {
+  if (passFor !== day.hash) { passCache.clear(); passFor = day.hash; }
+  let out = passCache.get(n.id);
+  if (out) return out;
+  const R = day.route, [x, y] = day.proj.toXY(n.lat, n.lon);
+  let best = null;
+  out = [];
+  for (let i = 0; i < R.X.length - 1; i++) {
+    const ax = R.X[i], ay = R.Y[i], dx = R.X[i + 1] - ax, dy = R.Y[i + 1] - ay, L2 = dx * dx + dy * dy;
+    const t = L2 ? clamp(((x - ax) * dx + (y - ay) * dy) / L2, 0, 1) : 0;
+    const d = Math.hypot(ax + t * dx - x, ay + t * dy - y);
+    if (d < 20) { const a = R.along[i] + t * (R.along[i + 1] - R.along[i]); if (!best || d < best.d) best = { a, d }; }
+    else if (best && d > 30) { out.push(best.a); best = null; }
+  }
+  if (best) out.push(best.a);
+  passCache.set(n.id, out);
+  return out;
+}
+
+// A card under the turn card 200 m before the nearest note ahead, with "+1" for each other note within those
+// 200 m. One soft chime when the card comes up; notes that join it while it is up stay quiet.
+function renderSoon(snap) {
+  const el = $('soon'), ahead = [];
+  if (!paused && snap && snap.mode === 'route') {
+    const now = Date.now();
+    for (const n of routeNotes()) {
+      if (n.pending || now - n.t < 120000) continue;                 // not the note just made here
+      for (const a of passesOf(n)) { const d = a - snap.along; if (d > 12 && d <= 200) ahead.push({ n, d, key: n.id + '@' + Math.round(a) }); }
+    }
+  }
+  if (!ahead.length) { el.hidden = true; soonNote = null; return; }
+  ahead.sort((p, q) => p.d - q.d);
+  const best = ahead[0], fresh = ahead.filter((x) => !reminded.has(x.key));
+  fresh.forEach((x) => reminded.add(x.key));
+  if (fresh.length && el.hidden) tones(SND.soon);
+  if (soonNote !== best.n || el.hidden) {
+    $('soonPin').innerHTML = pinSvg(best.n.cat);
+    $('soonLbl').textContent = noteTitle(best.n);
+    el.hidden = false;
+    if (best.n.clip && !clipCache.has(best.n.id)) notes.clip(best.n.id).then((b) => { if (b) clipCache.set(best.n.id, b); });
+  }
+  soonNote = best.n;
+  const more = new Set(ahead.map((x) => x.n.id)).size - 1;
+  $('soonMore').hidden = !more; $('soonMore').textContent = '+' + more;
+  $('soonDist').textContent = T.dist(best.d);
+}
+function hideSoon() { $('soon').hidden = true; soonNote = null; }
+
+/* the note card: recording, reading, typing */
+
+function headHtml(note, cat, sub, extra = '') {
+  return `<div class="np-head"><span class="np-pin">${pinSvg(cat)}</span><div class="np-tt"><div class="np-title">${esc(T.noteN(note.n))}${note.cat && !note.pending ? ' · ' + esc(T.noteKinds[note.cat]) : ''}</div>${sub}</div>${extra}</div>`;
+}
+const catsHtml = (cat) => `<div class="cats">${NOTE_KINDS.map((c) => `<button class="cat${cat === c ? ' on' : ''}" data-cat="${c}" aria-pressed="${cat === c}">${glyphSvg(c)}<span>${T.noteKinds[c]}</span></button>`).join('')}</div>`;
+const editBoxHtml = (note) => (canEdit() ? `<button class="btn" id="npEdit">${note.text ? T.edit : T.addText}</button>` : `<div class="np-lock">${UI.lock}<span>${T.onlyStopped}</span></div>`);
+function panelHtml(mode, note) {
+  if (mode === 'rec') {
+    return headHtml(note, note.cat, `<div class="np-sub">${esc([note.street, hhmm(note.t)].filter(Boolean).join(' · '))}</div>`,
+      `<div class="np-rec"><div class="np-time wait" id="npTimeBox"><i></i><span id="npTime">0:00</span></div><div class="meter" id="npMeter">${'<b></b>'.repeat(7)}</div></div>`)
+      + `<div class="np-hint" id="npHint">${T.micAsk}</div>${catsHtml(note.cat)}
+      <div class="np-btns"><button class="btn ghost" id="npDel">${T.del}</button><button class="btn primary save" id="npSave"><i id="npFill"></i><span>${T.save}</span></button></div>`;
+  }
+  const sub = `<div class="np-sub">${esc(noteWhen(note))}</div>${note.street ? `<div class="np-sub">${esc(note.street)}</div>` : ''}`;
+  const x = `<button class="np-x" id="npX" aria-label="${T.close}">${UI.close}</button>`;
+  if (mode === 'edit') {
+    return headHtml(note, panel.cat, sub, x) + catsHtml(panel.cat)
+      + `<textarea id="npText" rows="3" maxlength="2000" placeholder="${T.textPh}" aria-label="${T.addText}">${esc(note.text)}</textarea>
+      <div class="np-btns"><button class="btn ghost plain" id="npCancel">${T.cancel}</button><button class="btn primary" id="npSaveEdit">${T.save}</button></div>`;
+  }
+  const voice = note.clip
+    ? `<div class="np-voice"><button class="play" id="npPlay" aria-label="${T.listen}">${UI.playSm}</button><div class="track"><i id="npTrack"></i></div><span>${mmss(note.clip.dur)}</span></div>` : '';
+  const text = note.text ? `<p class="np-text">„${esc(note.text)}“</p>` : '';
+  return headHtml(note, note.cat, sub, x) + voice + text
+    + `<div id="npEditBox">${editBoxHtml(note)}</div><div class="np-btns"><button class="btn ghost" id="npDel">${T.del}</button><button class="btn" id="npOk">${T.close}</button></div>`;
+}
+
+function openPanel(mode, note, play = false) {
+  stopPlayback();
+  if (panel && panel.mode === 'edit' && mode !== 'edit') saveEdit(false);
+  panel = { mode, id: note.id, edit: canEdit(), cat: note.cat };
+  const el = $('np');
+  el.innerHTML = panelHtml(mode, note);
+  el.hidden = false; el.dataset.mode = mode;
+  $('dock').hidden = true;
+  document.body.classList.add('np-open');
+  requestAnimationFrame(() => { el.classList.remove('out'); glidePadding(); });
+  markSelected(note.id);
+  el.querySelectorAll('[data-cat]').forEach((b) => {
+    b.onclick = () => {
+      const c = b.dataset.cat, cat = panel.cat === c ? null : c;
+      panel.cat = cat;
+      el.querySelectorAll('[data-cat]').forEach((x) => { x.classList.toggle('on', x.dataset.cat === cat); x.setAttribute('aria-pressed', String(x.dataset.cat === cat)); });
+      el.querySelector('.np-pin').innerHTML = pinSvg(cat);
+      if (mode === 'rec') {                            // while recording a type counts at once; while typing, on Save
+        if (rec) rec.touched = performance.now();
+        const n = notes.update(note.id, { cat });
+        if (n) refreshPin(n);
+      }
+    };
+  });
+  const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+  on('npSave', () => finishNote(true));
+  on('npDel', () => (mode === 'rec' ? finishNote(false) : removeNote(note.id, true)));
+  on('npX', () => closePanel());
+  on('npOk', () => closePanel());
+  on('npEdit', () => openPanel('edit', note));
+  on('npCancel', () => { panel.mode = 'view'; openPanel('view', note); });
+  on('npSaveEdit', () => saveEdit(true));
+  on('npPlay', () => togglePlay(note));
+  if (mode === 'view' && note.clip && !clipCache.has(note.id)) {
+    notes.clip(note.id).then((b) => { if (b) clipCache.set(note.id, b); if (play && panel && panel.id === note.id && !player) togglePlay(note); });
+  } else if (play && note.clip) togglePlay(note);
+  if (mode === 'edit') setTimeout(() => { const t = $('npText'); if (t) t.focus(); }, 280);
+}
+
+function saveEdit(reopen) {
+  const note = panel && notes.byId(panel.id), t = $('npText');
+  if (!note) return;
+  const text = t ? t.value.trim().slice(0, 2000) : note.text;
+  const now = text !== (note.text || '') || panel.cat !== note.cat ? notes.update(note.id, { text, cat: panel.cat }) : note;
+  if (now) refreshPin(now);
+  if (reopen && now) { panel.mode = 'view'; openPanel('view', now); }
+}
+
+function closePanel() {
+  if (!panel) return;
+  if (panel.mode === 'edit') saveEdit(false);
+  panel = null;
+  stopPlayback();
+  const el = $('np');
+  el.classList.add('out');
+  setTimeout(() => { if (!panel) el.hidden = true; }, 260);
+  $('dock').hidden = false;
+  document.body.classList.remove('np-open');
+  markSelected(null);
+  glidePadding();
+}
+
+// The clip is read before the tap where possible: an iPhone plays only straight from a tap
+function togglePlay(note) {
+  if (player) { stopPlayback(); return; }
+  const blob = clipCache.get(note.id);
+  if (!blob) { notes.clip(note.id).then((b) => { if (b) { clipCache.set(note.id, b); if (panel && panel.id === note.id) togglePlay(note); } }); return; }
+  const url = URL.createObjectURL(blob), a = new Audio(url);
+  player = { a, url };
+  const b = $('npPlay'); if (b) b.innerHTML = UI.stop;
+  a.ontimeupdate = () => {                             // a recorder's WebM file has no duration in it: use the note's own
+    const tr = $('npTrack'), total = isFinite(a.duration) && a.duration > 0 ? a.duration : note.clip.dur;
+    if (tr && total) tr.style.width = clamp(a.currentTime / total * 100, 0, 100).toFixed(1) + '%';
+  };
+  a.onended = () => stopPlayback();
+  a.play().catch(() => stopPlayback());
+}
+function stopPlayback() {
+  if (!player) return;
+  player.a.ontimeupdate = player.a.onended = null;        // a pause sends one more time update
+  player.a.pause(); URL.revokeObjectURL(player.url); player = null;
+  const b = $('npPlay'); if (b) b.innerHTML = UI.playSm;
+  const tr = $('npTrack'); if (tr) tr.style.width = '0';
+}
+
+// Typing opens only while the car stands still, and closes when it moves off (what was typed is kept)
+function watchEditLock() {
+  if (!panel || panel.mode === 'rec') return;
+  const ok = canEdit();
+  if (ok === panel.edit) return;
+  panel.edit = ok;
+  const note = notes.byId(panel.id);
+  if (!note) return;
+  if (panel.mode === 'edit') { if (!ok) { saveEdit(false); panel.mode = 'view'; openPanel('view', notes.byId(note.id) || note); } return; }
+  const box = $('npEditBox');
+  if (box) { box.innerHTML = editBoxHtml(note); const b = $('npEdit'); if (b) b.onclick = () => openPanel('edit', note); }
+}
+
+function showAllNotes() {
+  const list = routeNotes();
+  if (!mapReady || !list.length) return;
+  const b = new maplibregl.LngLatBounds();
+  for (const n of list) b.extend([n.lon, n.lat]);
+  if (view.cur) b.extend([view.cur.lon, view.cur.lat]);
+  setFollow(false);
+  const land = innerWidth > innerHeight && innerHeight < 560;
+  map.setPadding(land ? { top: 20, bottom: 20, left: Math.min(446, innerWidth * 0.48 + 16), right: 70 }
+    : { top: Math.round($('banner').getBoundingClientRect().bottom + 16), bottom: Math.max(20, innerHeight - $('bottom').getBoundingClientRect().top + 16), left: 0, right: 0 });
+  map.fitBounds(b, { padding: 40, bearing: 0, pitch: 0, maxZoom: 17, duration: 900 });
+}
+// Above its card, which is open by now. In the frame after the card's own padding glide, which it replaces
+// (a second move would stop the first).
+function flyToNote(n) {
+  if (!mapReady) return;
+  setFollow(false);
+  requestAnimationFrame(() => map.easeTo({ center: [n.lon, n.lat], zoom: Math.max(16.8, map.getZoom()), padding: mapPadding(), duration: 800 }));
+}
+
+/* sending */
+
+// How the sending goes, in one line: kept on the phone (no server yet), all sent, or how many wait and why
+function sendLine() {
+  const s = notes.state();
+  if (!s.configured) return { cls: '', text: T.sendOff };
+  const n = s.notes + s.reports;
+  if (!n) return { cls: 'ok', text: T.sendAll };
+  const why = s.busy ? T.sending : s.offline || s.err === 'net' ? T.sendOffline : s.err ? T.sendRetry : T.sendSoon;
+  return { cls: 'wait', text: `${T.sendWait(n)} · ${why}` };
+}
+const sendLineHtml = () => { const l = sendLine(); return `<div class="sendline ${l.cls}" data-send>${esc(l.text)}</div>`; };
+function reportLine() {
+  const s = notes.state();
+  if (!s.configured || !day) return '';
+  if (s.reports) return T.reportWaiting;
+  return s.last && s.last.rh === day.hash ? T.reportSent(whenText(s.last.at)) : '';
+}
+function homeSendHtml() {
+  if (!day) return '';
+  const s = notes.state(), mine = routeNotes().filter((n) => !n.sim).length, rep = reportLine();
+  if (!mine && !rep && !(s.configured && s.notes + s.reports)) return '';
+  return `<div>${sendLineHtml()}${rep ? `<p class="meta small" data-report>${esc(rep)}</p>` : ''}</div>`;
+}
+notes.subscribe(() => {
+  const l = sendLine(), rep = reportLine(), s = notes.state();
+  document.querySelectorAll('[data-send]').forEach((el) => { el.className = 'sendline ' + l.cls; el.textContent = l.text; });
+  document.querySelectorAll('[data-report]').forEach((el) => { el.textContent = rep; el.hidden = !rep; });
+  if ($('mSendNow')) $('mSendNow').hidden = !(s.notes + s.reports);
+});
+window.addEventListener('online', () => notes.wake());
+
+function phoneRow() {
+  if (!notes.configured) return '';
+  return `<div class="phonerow"><label for="hPhone">${T.phoneName}</label>
+    <input id="hPhone" type="text" maxlength="60" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="${esc(T.phonePh)}" value="${esc(notes.phone)}">
+    <p>${T.phoneHint}</p></div>`;
+}
+
+// The day's report: the numbers, the driven track and the missed stretches. Sent by itself when the route is
+// finished, or from the menu ("finish the day"). Never from a practice drive.
+async function dayReport(how) {
+  if (!nav || !day || sim) return;
+  saveProgress(); saveTrace();
+  const c = nav.coverage(), total = day.route.total || 1, r2 = (v) => Math.round(v * 100) / 100;
+  const started = trace.length ? trace[0][0] * 1000 : null;
+  const made = routeNotes().filter((n) => !n.sim && !n.pending && (!started || n.t >= started)).length;
+  await notes.addReport({
+    rh: day.hash, route: day.name, started, finished: Date.now(), how,
+    routeKm: r2(total / 1000), drivenKm: r2(c.driven / 1000), coveredPct: r2(Math.min(100, c.driven / total * 100)),
+    missedCount: c.missed.length, missedM: Math.round(c.missedMeters), notesCount: made,
+  }, { driven: trace.length ? trackGpx() : null, missed: c.missed.length ? missedGpx(c.missed) : null });
+}
+async function finishDay() {
+  if (!nav || sim) return;
+  if (rec) await finishNote(true);
+  await dayReport('by_hand');
+  stopNav();
+}
+
+$('btnNote').innerHTML = UI.note;
+$('btnNote').setAttribute('aria-label', T.noteAdd);
+$('btnNote').onclick = () => startNote();
+$('soon').setAttribute('aria-label', T.noteAhead);
+$('soon').onclick = () => { if (soonNote && !rec) openPanel('view', soonNote, true); };
 
 /* ------------------------------------------------------------------ files to send back */
 
@@ -1069,8 +1585,8 @@ function saveTrace() {
   if (!store.set(K.trace(day.hash), trace)) store.set(K.trace(day.hash), trace.slice(-20000));
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { saveProgress(); saveTrace(); }
-  else if (screen === 'nav') keepAwake();
+  if (document.visibilityState === 'hidden') { if (rec) finishNote(true); saveProgress(); saveTrace(); }
+  else { if (screen === 'nav') keepAwake(); notes.wake(); }
 });
 window.addEventListener('pagehide', () => { saveProgress(); saveTrace(); });
 
@@ -1093,7 +1609,7 @@ function pickVoice(code) {
 function unlockSound() {
   try {
     // iPhone: speak even with the ring / silent switch on silent (iOS 16.4+)
-    if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+    if (navigator.audioSession && navigator.audioSession.type !== 'playback' && !rec) navigator.audioSession.type = 'playback';
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
     loadVoice();
@@ -1218,6 +1734,7 @@ function startSim() {
   }, 100);
 }
 function stopSim(restartGps = false) {
+  if (rec && rec.note.sim) finishNote(false);
   if (simTimer) clearInterval(simTimer);
   const wasSim = !!sim;
   simTimer = null; sim = null;
@@ -1228,6 +1745,7 @@ function stopSim(restartGps = false) {
     if (screen === 'nav') nav.start(nav.along);
     refreshCoverage(false);
   }
+  for (const id of notes.dropPractice()) { removePin(id); if (panel && panel.id === id) closePanel(); }
   if (restartGps && screen === 'nav') startGps();
 }
 function renderSimBar() {
@@ -1294,5 +1812,8 @@ window.__sn = {
   snap: () => lastSnap && { mode: lastSnap.mode, along: lastSnap.along, next: lastSnap.next && { kind: lastSnap.next.m.kind, dist: lastSnap.next.dist }, back: !!lastSnap.back },
   coverage: () => nav && nav.coverage(),
   feed: (fix) => handleFix(fix),
+  note: () => startNote(), endNote: (keep = true) => finishNote(keep), report: (how = 'by_hand') => dayReport(how),
+  get notes() { return notes.all; }, get noteState() { return notes.state(); }, sendNotes: () => notes.flush(true),
+  get panel() { return panel && { ...panel }; }, get recording() { return rec && { mode: rec.mode, id: rec.note.id }; },
   get nav() { return nav; }, get map() { return map; }, get day() { return day; },
 };
