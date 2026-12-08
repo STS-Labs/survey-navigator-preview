@@ -105,7 +105,7 @@ export const STR = {
     recenterLabel: 'Back to the car',
     waitingPrecise: () => 'Waiting for precise GPS…',
     version: 'Version',
-    about: 'Street data © OpenStreetMap contributors.',
+    about: 'Street data © OpenStreetMap contributors. Batumi parking lots © 2GIS.',
     // night design (1.5)
     tagOff: 'Off the route', tagStart: 'To the start', tagResume: 'Back to where you stopped', tagNext: 'To the route', tagPaused: 'Paused',
     km: (v) => `${v} km`,
@@ -234,7 +234,7 @@ export const STR = {
     recenterLabel: 'მანქანასთან დაბრუნება',
     waitingPrecise: () => 'ზუსტი GPS-ის მოლოდინი…',
     version: 'ვერსია',
-    about: 'ქუჩების მონაცემები © OpenStreetMap contributors.',
+    about: 'ქუჩების მონაცემები © OpenStreetMap contributors. ბათუმის ავტოსადგომები © 2GIS.',
     // night design (1.5)
     tagOff: 'მარშრუტს გადაუხვიეთ', tagStart: 'დასაწყისისკენ', tagResume: 'გაჩერების ადგილისკენ', tagNext: 'მარშრუტისკენ', tagPaused: 'პაუზა',
     km: (v) => `${v} კმ`,

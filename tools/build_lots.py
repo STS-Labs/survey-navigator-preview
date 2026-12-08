@@ -1,6 +1,6 @@
-"""Build data/parking-lots.json: every parking lot of the Tbilisi parking survey, for the map layer.
+"""Build data/tbilisi-lots.json: every parking lot of the Tbilisi parking survey, for the map layer.
 
-Usage:  python3 -I tools/build_lots.py <doc.kml from parking-lots-navigator-app.kmz> data/parking-lots.json
+Usage:  python3 -I tools/build_lots.py <doc.kml from parking-lots-navigator-app.kmz> data/tbilisi-lots.json
 
 The KML (Export_Output_Dissolve, from Zuka, 26 Nov 2026) holds the lot polygons dissolved into one
 placemark per EL_DAMTENI value (EV chargers at the lot: 0, 1 or 2). Its LineStrings are slivers left

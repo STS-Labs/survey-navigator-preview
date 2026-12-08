@@ -51,8 +51,9 @@ waiting for GPS or paused.
 
 On the map: **blue to violet** = the next 320 m, dimmer violet = the road after that, white arrow = the next
 turn, **orange** = the way back after a missed turn (**blue** on the way to the start or to where the drive
-stopped), **red dashes** = stretches missed so far. **Yellow blocks** = the parking lots of the survey (**cyan** where the lot has EV chargers), all
-3,259 of them, always shown, drawn where they really are so the driver sees on which side of the street each lot is. The map can be moved and zoomed with the fingers at any
+stopped), **red dashes** = stretches missed so far. **Yellow blocks** = the parking lots (**cyan** where the lot has EV chargers): in Tbilisi
+all 3,259 lots of the survey, in Batumi the 1,103 car parks 2GIS has mapped (a **yellow dot** where 2GIS has
+no outline, mostly an underground car park), always shown, drawn where they really are so the driver sees on which side of the street each lot is. The map can be moved and zoomed with the fingers at any
 time; the violet re-centre button (bottom right, shown only while the map is moved away) brings it back to
 the car, and it also comes back by itself after 20 seconds.
 
@@ -138,11 +139,21 @@ Outside both boxes the app still works, with arrows from the line's shape only.
 
 ```bash
 unzip parking-lots-navigator-app.kmz doc.kml -d /tmp/lots
-python3 -I tools/build_lots.py /tmp/lots/doc.kml data/parking-lots.json
+python3 -I tools/build_lots.py /tmp/lots/doc.kml data/tbilisi-lots.json
 ```
 
 The KML is Zuka's `Export_Output_Dissolve` (26 Nov 2026): lot polygons by EL_DAMTENI (EV chargers), the
 dissolve's sliver LineStrings dropped. The output keeps every corner to 0.1 m (136 KB, 52 KB compressed).
+
+```bash
+unzip batumi_parking_2gis_2026-11-30.zip -d /tmp/batumi-lots
+python3 -I tools/build_batumi_lots.py /tmp/batumi-lots/batumi_parking_2gis_2026-11-30/parkings_2gis.geojson data/batumi-lots.json
+```
+
+Batumi's lots are Data's export of 2GIS (Places API, 30 Nov 2026; on Drop, 8 Dec 2026): 983 outlines (three
+with a building cut out) and 120 lots 2GIS knows only as a point, drawn as dots; the 26 bicycle parkings are
+left out. Cyan where 2GIS lists EV charging spaces or the lot is for electric cars only (5 lots). Same
+format as Tbilisi's, every corner to 0.1 m (58 KB, 24 KB compressed). The app loads both cities' lots.
 
 ## Rebuilding the street data
 
@@ -177,6 +188,7 @@ timeout 300 node tests/drive_test.mjs day.gpx data/tbilisi-net.json   # whole-da
 node tests/wayback_check.mjs day.gpx data/tbilisi-net.json    # a way back from every wrong street, pass/fail
 node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one drawing per instruction
 node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports
+node tests/lots_check.mjs [parkings_2gis.geojson]           # both cities' lot files; with 2GIS's file, Batumi corner by corner
 ```
 
 (`data/batumi-net.json` for a Batumi day.) `route_check` exits 1 unless the whole route is matched to the
@@ -210,5 +222,6 @@ route read them); http://localhost:8766/__mock/state shows what arrived.
 ## Credits
 
 Street data © OpenStreetMap contributors, available under the Open Database License (ODbL).
+Batumi parking lots © 2GIS (2GIS Places API, downloaded 30 Nov 2026).
 Map tiles: OpenFreeMap, OpenMapTiles. Map library: MapLibre GL JS (BSD-3-Clause, `vendor/`).
 Fonts: Inter and Noto Sans Georgian (SIL Open Font License 1.1, `fonts/`).

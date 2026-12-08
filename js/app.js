@@ -9,7 +9,7 @@ import { loadLots } from './lots.js';
 import { createNotes, idbFiles, NOTE_KINDS } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.15.0 (8 Dec 2026)';
+const APP_VERSION = '1.16.0 (8 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 const NETS = [
@@ -440,18 +440,21 @@ function addRouteLayers() {
   map.addLayer({ id: 'manhead', type: 'symbol', source: 'manhead', layout: { 'icon-image': 'head', 'icon-rotate': ['get', 'b'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.45, 18, 1] } });
 }
 
-// The parking lots of the survey, always on: yellow blocks with a dark edge (cyan where the lot has EV
-// chargers), over the route lines so a lot at the kerb is never hidden, under the turn arrow and street
-// names. Loaded once; nothing changes while driving.
+// The parking lots, always on: yellow blocks with a dark edge (cyan where the lot has EV chargers), and a
+// yellow dot where Batumi's data has no outline, mostly an underground car park (1.16); over the route lines
+// so a lot at the kerb is never hidden, under the turn arrow and street names. Both cities are loaded once;
+// nothing changes while driving.
 const LOT = { plain: '#facc15', ev: '#22d3ee', edge: '#0d0f17' };
 function addLotLayers(before) {
   map.addSource('lots', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 16, tolerance: 0.2, buffer: 64 });
   const color = ['match', ['get', 'ev'], 0, LOT.plain, LOT.ev];
   const zl = (a, b) => ['interpolate', ['linear'], ['zoom'], 13, a, 17, b];
-  map.addLayer({ id: 'lots-case', type: 'line', source: 'lots', layout: { 'line-join': 'round' }, paint: { 'line-color': LOT.edge, 'line-width': zl(2.5, 4.5) } }, before);
-  map.addLayer({ id: 'lots-fill', type: 'fill', source: 'lots', paint: { 'fill-color': color, 'fill-opacity': 0.92 } }, before);
+  const area = ['!=', ['geometry-type'], 'Point'];
+  map.addLayer({ id: 'lots-case', type: 'line', source: 'lots', filter: area, layout: { 'line-join': 'round' }, paint: { 'line-color': LOT.edge, 'line-width': zl(2.5, 4.5) } }, before);
+  map.addLayer({ id: 'lots-fill', type: 'fill', source: 'lots', filter: area, paint: { 'fill-color': color, 'fill-opacity': 0.92 } }, before);
   // the lot's own outline keeps a narrow lot at least a couple of pixels wide when the map is tilted
-  map.addLayer({ id: 'lots-edge', type: 'line', source: 'lots', layout: { 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': zl(1, 1.5) } }, before);
+  map.addLayer({ id: 'lots-edge', type: 'line', source: 'lots', filter: area, layout: { 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': zl(1, 1.5) } }, before);
+  map.addLayer({ id: 'lots-dot', type: 'circle', source: 'lots', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-color': color, 'circle-radius': zl(2.5, 6), 'circle-stroke-color': LOT.edge, 'circle-stroke-width': zl(1, 2) } }, before);
   if (lots) lots.then((data) => { if (data && map.getSource('lots')) map.getSource('lots').setData(data); });
 }
 
