@@ -1,13 +1,14 @@
 # Database for driver notes (Supabase)
 
 The phones send driver notes here as soon as they are saved, and a day report when the day is finished.
-Drivers don't sign in. The team reads and searches everything in the Supabase dashboard. The rules are in
-`migrations/20261207190000_driver_notes.sql`.
+Since app version 1.15 they also read every phone's notes back, for the notes map and for other cars' notes
+along the route. Drivers don't sign in. The team reads and searches everything in the Supabase dashboard.
+The rules are in `migrations/`: `20261207190000_driver_notes.sql`, then `20261208120000_phones_read_notes.sql`.
 
 The project is **sts-nav** (`https://hbbqspqjodryxgyahggu.supabase.co`), on Supabase's Free plan. It was set up
 on 8 Dec 2026 and checked end to end from this repo's sending code. Notes, edits, deletes and day reports
-with their files arrive. The app's key can't read, list, download, replace or delete anything, and one phone
-can't change another phone's note.
+with their files arrive. The app's key can't list, replace or delete anything, and one phone can't change
+another phone's note.
 
 ## What is kept
 
@@ -16,32 +17,37 @@ can't change another phone's note.
 | `notes` | One row per note: when and where (position, route, km, street), the type, typed text, the voice clip, which phone sent it, and a new/done status for the office |
 | `notes_list` | The same notes for reading: newest first, deleted ones left out, the type in Georgian, a Google Maps link |
 | `day_reports` | One row per finished day and phone: driven km, coverage, missed stretches, and the GPX files below |
-| bucket `clips` | Voice clips, `clips/<note id>.m4a` (from an iPhone; `.webm` from Chrome on Android) |
+| bucket `clips` | Voice clips, `clips/<note id>.m4a` (from an iPhone; `.webm` from Chrome on Android). Public since 1.15: a clip plays from its address |
 | bucket `tracks` | Each day's driven track and missed stretches, as GPX |
 
 ## Who can do what
 
 - **Phones** send with the app's publishable key, without signing in. They can send notes and day
-  reports, and upload clips and GPX files. They can't read anything back, and can't replace or delete
-  a file. Each phone makes up a secret key on first use, so only that phone can change or delete the
-  notes it sent.
+  reports, and upload clips and GPX files, but can't replace or delete a file. Each phone makes up a
+  secret key on first use, so only that phone can change or delete the notes it sent.
+- **Phones read** every phone's notes from the last 90 days through `list_notes()`: when and where, the
+  type, the text, the phone's name, the route, the status and the clip's file name. They play the clips
+  from the public bucket. Deleted notes, the phones' keys, the day reports and the tables themselves stay
+  closed.
 - **The team** works in the Supabase dashboard:
   - Searching: in the Table Editor, open `notes_list` and filter by text, street, type, route, phone,
     date or status.
   - Marking done: in the `notes` table, set `status` to `done`.
   - Listening: the clips are in Storage → `clips`.
-- **Anyone else** gets nothing from the app's key: it can't read a single note.
+- **Anyone else** with the app (or its key) can read the notes and play the clips the same way. Decided on
+  8 Dec 2026: anyone with the app may see the notes.
 
 The app's key is public, because the app is on GitHub Pages. So someone who digs it out of the app could
-send junk notes, but could still not read or change anything. If that ever happens, the fix is a team
-code typed once on each phone.
+read the notes and send junk notes, but could not change or delete anyone's. If that ever matters, the fix
+is a team code typed once on each phone.
 
 ## Setting it up (once)
 
 1. **Create the project** at supabase.com. Region: Central EU (Frankfurt), the closest to Tbilisi. Neither the
    app nor the dashboard needs the database password, and it can be reset in the project's Database settings.
-2. **Run the SQL.** Open the SQL Editor, paste all of `migrations/20261207190000_driver_notes.sql`, then Run.
-   The editor runs it as one transaction: if anything fails, nothing is left behind.
+2. **Run the SQL.** Open the SQL Editor, paste all of `migrations/20261207190000_driver_notes.sql`, then Run;
+   then the same with `migrations/20261208120000_phones_read_notes.sql`. The editor runs each as one
+   transaction: if anything fails, nothing is left behind.
 3. **Invite the team** to the organization (its Team page → Invite), as **Developer**. That is enough to
    search notes and mark them done. On the Free plan only owners and admins use up their own free projects.
 4. **Copy the app's keys.** In the project's API settings, copy the project URL and the *publishable* key

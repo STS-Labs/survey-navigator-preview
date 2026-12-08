@@ -70,8 +70,6 @@
         <div class="sim-btns"><button id="simMiss"></button><button id="simStop"></button></div>
       </div>
     </div>
-    <!-- A driver note: recording it, reading it, typing in it -->
-    <section id="np" class="np glass out" hidden aria-live="polite"></section>
     <footer class="bottom" id="bottom">
       <div class="status">
         <div class="st-line"><span id="stTime" class="st-time"></span><i>•</i><span id="stKm" class="st-km"></span><i>•</i><span id="stEnd" class="st-end"></span></div>
@@ -79,6 +77,21 @@
       </div>
       <div class="bar"><div id="barFill"></div><div id="barMissed"></div></div>
     </footer>
+  </section>
+
+  <!-- A driver note: recording it, reading it, typing in it (while driving, and on the notes map) -->
+  <section id="np" class="np glass out" hidden aria-live="polite"></section>
+
+  <!-- The notes map: every phone's notes, without a route -->
+  <section id="nm" hidden>
+    <div class="nm-bar glass" id="nmBar">
+      <button id="nmBack" class="nm-back" aria-label="Back"></button>
+      <div class="nm-tt">
+        <div class="nm-title" id="nmTitle"></div><div class="nm-sub" id="nmSub"></div>
+        <div class="seg3 nm-days" id="nmDays"><button data-days="7"></button><button data-days="30"></button><button data-days="90"></button></div>
+      </div>
+    </div>
+    <div class="nm-none glass" id="nmNone" hidden></div>
   </section>
 
   <!-- Start screen -->

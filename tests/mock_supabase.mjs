@@ -1,7 +1,8 @@
 // A stand-in for the team's Supabase project, for checking how the app sends driver notes without touching the
-// real one. It answers the three functions and the two buckets the way supabase/migrations/ sets them up:
+// real one. It answers the four functions and the two buckets the way supabase/migrations/ sets them up:
 // the same checks on every field, uploads only under the allowed names and types, no replacing a file
-// (a second upload is refused as a duplicate), and a note or report changed only by the phone that sent it.
+// (a second upload is refused as a duplicate), a note or report changed only by the phone that sent it, every
+// phone's notes readable through list_notes, and the voice clips playable from their public address.
 //
 //   node tests/mock_supabase.mjs [appPort] [apiPort]
 // serves the app on http://localhost:<appPort> (default 8765) with js/config.js pointing at the stand-in on
@@ -16,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 export const MOCK_KEY = 'sb_publishable_mock_0123456789abcdefghij';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const BUCKETS = {
-  clips: { limit: 5242880, types: ['audio/mp4', 'audio/aac', 'audio/x-m4a', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav'], name: new RegExp(`^${UUID}\\.(m4a|mp4|aac|webm|ogg|mp3|wav)$`) },
+  clips: { public: true, limit: 5242880, types: ['audio/mp4', 'audio/aac', 'audio/x-m4a', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav'], name: new RegExp(`^${UUID}\\.(m4a|mp4|aac|webm|ogg|mp3|wav)$`) },
   tracks: { limit: 20971520, types: ['application/gpx+xml', 'application/xml', 'text/xml'], name: new RegExp(`^${UUID}-(driven|missed)\\.gpx$`) },
 };
 const KINDS = ['street_closed', 'roadworks', 'lot_not_visible', 'new_lot', 'no_lot', 'other'];
@@ -57,6 +58,18 @@ export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = 
         ? { ...old, phone: r.phone, kind: r.kind, body: r.body, clip_path: r.clip_path ?? old.clip_path, clip_seconds: r.clip_seconds ?? old.clip_seconds, updated_at: new Date().toISOString(), saves: old.saves + 1 }
         : { ...r, device_hash: h, received_at: new Date().toISOString(), status: 'new', deleted_at: null, saves: 1 };
       state.notes.set(r.id, row);
+    },
+    // newest first, deleted ones left out, from the last 90 days unless asked otherwise; never the phone's hash
+    list_notes({ since = null } = {}) {
+      const from = since == null ? Date.now() - 90 * 864e5 : Date.parse(since);
+      if (Number.isNaN(from)) throw new PgError(400, '22007', `invalid input syntax for type timestamp with time zone: "${since}"`);
+      return [...state.notes.values()]
+        .filter((n) => !n.deleted_at && Date.parse(n.created_at) >= from)
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+        .slice(0, 2000)
+        .map((n) => ({ id: n.id, created_at: n.created_at, phone: n.phone ?? null, route: n.route, route_km: n.route_km ?? null,
+          street: n.street ?? null, lat: n.lat, lon: n.lon, kind: n.kind ?? null, body: n.body ?? null,
+          clip_path: n.clip_path ?? null, clip_seconds: n.clip_seconds ?? null, status: n.status }));
     },
     delete_note({ note_id, device_key }) {
       const h = hashOf(device_key), n = state.notes.get(note_id);
@@ -101,6 +114,18 @@ export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = 
       if (state.fail.mode === 'net') { req.socket.destroy(); return; }
       return send(res, state.fail.status || 503, { message: 'Service Unavailable' });
     }
+    // A public bucket's files, by their address alone (no key), as the phones play the voice clips
+    const pub = url.pathname.match(/^\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
+    if (pub && req.method === 'GET') {
+      const [, bucket, name] = pub, f = state.files.get(`${bucket}/${decodeURIComponent(name)}`);
+      entry.file = `${bucket}/${name}`;
+      if (!BUCKETS[bucket] || !BUCKETS[bucket].public) { entry.result = 400; return send(res, 400, { statusCode: '404', error: 'Bucket not found', message: 'Bucket not found' }); }
+      if (!f) { entry.result = 400; return send(res, 400, { statusCode: '404', error: 'not_found', message: 'Object not found' }); }
+      entry.result = 200;
+      res.writeHead(200, { ...CORS, 'Content-Type': f.type, 'Content-Length': f.data.length, 'Accept-Ranges': 'none' });
+      res.end(f.data);
+      return;
+    }
     if (req.headers.apikey !== key) { entry.result = 401; return send(res, 401, { message: 'Invalid API key' }); }
     if (req.method !== 'POST') { entry.result = 405; return send(res, 405, { message: 'POST only here' }); }
 
@@ -110,9 +135,9 @@ export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = 
       try {
         const args = JSON.parse(body.toString() || '{}');
         entry.args = args;
-        rpc[fn[1]](args);
-        entry.result = 204;
-        return send(res, 204);
+        const out = rpc[fn[1]](args);
+        entry.result = out === undefined ? 204 : 200;
+        return out === undefined ? send(res, 204) : send(res, 200, out);
       } catch (e) {
         entry.result = e.status || 400;
         return send(res, e.status || 400, { code: e.code || '22P02', message: e.message, details: null, hint: null });

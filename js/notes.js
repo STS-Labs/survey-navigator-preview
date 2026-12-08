@@ -1,6 +1,7 @@
 // Driver notes and day reports (1.14). Everything is kept on this phone first: the notes in localStorage,
 // voice clips and GPX files in IndexedDB. From there it goes to the team's Supabase project whenever there
-// is a connection (supabase/README.md). The app's key can only send: nothing is ever read back.
+// is a connection (supabase/README.md). Since 1.15 the phones also read every phone's notes back (the notes
+// map, and other cars' notes along the route): the last copy is kept here for when there is no connection.
 //
 // A note goes out about 16 s after its last change, so a quick delete (or its undo) never reaches the
 // database. Its voice clip is uploaded first. Whatever fails is tried again: within minutes after a lost
@@ -10,11 +11,14 @@
 export const NOTE_KINDS = ['closed', 'works', 'hidden', 'newlot', 'nolot', 'other'];
 const DB_KIND = { closed: 'street_closed', works: 'roadworks', hidden: 'lot_not_visible', newlot: 'new_lot', nolot: 'no_lot', other: 'other' };
 
-const K = { notes: 'sn1.notes', reports: 'sn1.reports', last: 'sn1.lastreport', device: 'sn1.device', phone: 'sn1.phone' };
+const CAT = Object.fromEntries(Object.entries(DB_KIND).map(([c, k]) => [k, c]));
+
+const K = { notes: 'sn1.notes', reports: 'sn1.reports', last: 'sn1.lastreport', device: 'sn1.device', phone: 'sn1.phone', shared: 'sn1.shared' };
 const HOLD = 16000;             // ms after a note's last change before it goes out (the undo message shows for 15 s)
 const KEEP_DAYS = 30;           // sent notes older than this are let go from the phone
 const MAX_REPORTS = 10;         // day reports waiting to go out, at most (each holds the day's GPX files)
 const TIMEOUT = 45000;          // ms for one request
+const SHARED_DAYS = 90;         // every phone's notes are read back from this many days
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const iso = (t) => new Date(t).toISOString();
@@ -80,6 +84,9 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   let notes = storage.get(K.notes, []);
   notes = (Array.isArray(notes) ? notes : []).filter((n) => n && n.id && !n.sim);    // a practice drive's notes never outlive it
   for (const n of notes) if (n.pending) { n.pending = false; n.v = (n.v || 0) + 1; n.at = now(); }   // closed while recording: the place stays
+  let shared = storage.get(K.shared, null);              // every phone's notes, as last read: { at, list }
+  if (!shared || !Array.isArray(shared.list)) shared = { at: 0, list: [] };
+  const sharedStatus = { busy: false, err: null };
 
   const saveNotes = () => storage.set(K.notes, notes);
   const saveReports = () => storage.set(K.reports, reports);
@@ -221,6 +228,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
         await rpc('delete_note', { note_id: n.id, device_key: device });
         notes = notes.filter((x) => x !== n);
         files.del('clip:' + n.id).catch(() => {});
+        forgetShared(n.id);                              // not shown again as another phone's before the next read
         return;
       }
       const v = n.v;
@@ -292,6 +300,41 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     cleanup(); saveNotes(); saveReports(); plan(); emit();
   }
 
+  // ---------------------------------------------------------------- every phone's notes, read back
+
+  // One note as the database gives it, in the shape the app draws (shared: from the database, not this phone)
+  const fromRow = (r) => ({
+    id: r.id, t: Date.parse(r.created_at), cat: CAT[r.kind] || null, text: r.body || '', street: r.street || '',
+    km: r.route_km == null ? null : Number(r.route_km), lat: r.lat, lon: r.lon, phone: r.phone || '', route: r.route || '',
+    clip: r.clip_path ? { dur: r.clip_seconds || 0, url: `${base}/storage/v1/object/public/clips/${encodeURIComponent(r.clip_path)}` } : null,
+    done: r.status === 'done', shared: true,
+  });
+  function forgetShared(id) {
+    if (!shared.list.some((x) => x.id === id)) return;
+    shared = { ...shared, list: shared.list.filter((x) => x.id !== id) };
+    storage.set(K.shared, shared);
+  }
+  const usable = (r) => r && typeof r.id === 'string' && Number.isFinite(r.lat) && Number.isFinite(r.lon) && !Number.isNaN(Date.parse(r.created_at));
+
+  // Read every phone's notes. A failure keeps the last copy (and says why: no connection, or refused).
+  async function fetchShared() {
+    if (!configured || sharedStatus.busy) return;
+    sharedStatus.busy = true; emit();
+    try {
+      const r = await call('/rest/v1/rpc/list_notes', { body: JSON.stringify({ since: iso(now() - SHARED_DAYS * 864e5) }), type: 'application/json' });
+      const rows = await r.json();
+      if (!Array.isArray(rows)) throw new Error('not a list of notes');
+      shared = { at: now(), list: rows.filter(usable).map(fromRow) };
+      storage.set(K.shared, shared);
+      sharedStatus.err = null;
+    } catch (e) {
+      sharedStatus.err = e && e.net ? 'net' : 'refused';
+      console.warn('STS NAV: notes not read', (e && e.message) || e);
+    } finally {
+      sharedStatus.busy = false; emit();
+    }
+  }
+
   // The next time something is worth trying
   function plan() {
     cancel(timer); timer = null;
@@ -320,6 +363,11 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   return {
     configured,
     get all() { return notes.filter((n) => !n.del); },
+    // every other phone's notes (and this phone's own that it no longer holds), as last read
+    get others() { const mine = new Set(notes.map((n) => n.id)); return shared.list.filter((n) => !mine.has(n.id)); },
+    sharedById: (id) => (find(id) ? null : shared.list.find((n) => n.id === id) || null),
+    sharedState: () => ({ at: shared.at, busy: sharedStatus.busy, err: sharedStatus.err, count: shared.list.length }),
+    fetchShared,
     forRoute: (rh) => notes.filter((n) => !n.del && n.rh === rh),
     byId: (id) => { const n = find(id); return n && !n.del ? n : null; },
     isSent: (id) => { const n = find(id); return !!n && n.sv >= n.v; },

@@ -368,6 +368,28 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 }
 .phonerow p { margin: 0; font: 400 13px/1.4 var(--font); color: var(--t3); }
 
+/* ---------------------------------------------------------------- the notes map (1.15): every phone's notes */
+.nm-bar {
+  position: fixed; z-index: 10; top: calc(var(--st) + 8px); left: calc(var(--sl) + 12px); right: calc(var(--sr) + 12px);
+  display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px 10px 10px; border-radius: 22px;
+}
+.nm-back { width: 44px; height: 44px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--raised); color: var(--t1); display: grid; place-items: center; }
+.nm-back svg { width: 22px; height: 22px; }
+.nm-back:active, .nm-days button:active { filter: brightness(1.25); }
+.nm-tt { flex: 1; min-width: 0; }
+.nm-title { font: 600 18px/1.25 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nm-sub { font: 400 13px/1.4 var(--font); color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.nm-days { display: inline-flex; margin-top: 8px; }
+.nm-days button { width: auto; min-width: 46px; padding: 0 11px; white-space: nowrap; }
+.nm-none {
+  position: fixed; z-index: 10; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 48px);
+  padding: 14px 18px; border-radius: 16px; color: var(--t2); font: 400 15px/1.4 var(--font); text-align: center;
+}
+/* other phones' notes: lighter pins; a note the office marked done, fainter */
+.pin.done { opacity: .5; }
+.np-done { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 8px; background: rgba(74, 222, 128, .16); color: var(--green); font: 600 12px/1.4 var(--font); vertical-align: 2px; }
+.np-msg { margin: 0; padding: 0 4px; font: 400 13px/1.4 var(--font); color: var(--amber); }
+
 /* ---------------------------------------------------------------- landscape (phone across the dashboard) */
 @media (orientation: landscape) and (max-height: 560px) {
   .top { top: calc(var(--st) + 12px); left: calc(var(--sl) + 8px); right: auto; width: min(300px, 40vw); }
@@ -383,4 +405,7 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
   .np .cats { gap: 6px; }
   .np .cat { min-height: 46px; gap: 8px; padding: 6px 8px; font-size: 14px; }
   .np .cat svg { width: 20px; height: 20px; }
+  /* the notes map: its bar and the note card share the left column */
+  .nm-bar { top: calc(var(--st) + 12px); left: calc(var(--sl) + 8px); right: auto; width: min(361px, max(46vw, 340px)); }
+  body.nm-on .np { top: calc(var(--st) + 132px); max-height: calc(100% - var(--st) - var(--sb) - 142px); }
 }

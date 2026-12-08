@@ -128,6 +128,11 @@ export const STR = {
     finishDay: 'Finish the day and send the report',
     reportSent: (t) => `Day report sent · ${t}`, reportWaiting: 'The day report goes out when there is internet',
     phoneName: 'This phone’s name', phonePh: 'e.g. Car 2', phoneHint: 'Shown with each note and day report, so the office knows where it came from.',
+    // the notes map (1.15)
+    notesMap: 'Notes map', back: 'Back', nmCount: (n) => (n === 1 ? '1 note' : `${n} notes`), nmDays: (d) => `${d} days`,
+    nmUpdated: (t) => `updated ${t}`, nmLoading: 'loading…', nmOffline: 'no internet', nmError: 'could not load the notes',
+    nmNone: 'No notes in these days.', noteShared: 'Note', otherPhone: 'Unnamed phone', thisPhone: 'This phone', noteDone: 'Done',
+    playFail: 'Could not play: it needs the internet',
   },
   ka: {
     appName: 'STS NAV',
@@ -252,6 +257,11 @@ export const STR = {
     finishDay: 'დღის დასრულება და ანგარიშის გაგზავნა',
     reportSent: (t) => `დღის ანგარიში გაიგზავნა · ${t}`, reportWaiting: 'დღის ანგარიში გაიგზავნება, როცა ინტერნეტი იქნება',
     phoneName: 'ამ ტელეფონის სახელი', phonePh: 'მაგ. მანქანა 2', phoneHint: 'ჩანს ყოველ შენიშვნასა და დღის ანგარიშთან, რომ ოფისმა იცოდეს, საიდან მოვიდა.',
+    // the notes map (1.15)
+    notesMap: 'შენიშვნების რუკა', back: 'უკან', nmCount: (n) => `${n} შენიშვნა`, nmDays: (d) => `${d} დღე`,
+    nmUpdated: (t) => `განახლდა ${t}`, nmLoading: 'იტვირთება…', nmOffline: 'ინტერნეტი არ არის', nmError: 'შენიშვნები ვერ ჩაიტვირთა',
+    nmNone: 'ამ დღეებში შენიშვნები არ არის.', noteShared: 'შენიშვნა', otherPhone: 'უსახელო ტელეფონი', thisPhone: 'ეს ტელეფონი', noteDone: 'დამუშავებულია',
+    playFail: 'ჩანაწერი ვერ ჩაირთო: საჭიროა ინტერნეტი',
   },
 };
 

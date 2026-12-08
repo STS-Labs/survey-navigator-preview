@@ -73,6 +73,7 @@ export const UI = {
   // driver notes (1.14)
   note: ui('<path d="M12 2.6c-4.1 0-7.4 3.2-7.4 7.3 0 5 5.9 11 6.8 11.9a.85.85 0 0 0 1.2 0c.9-.9 6.8-6.9 6.8-11.9 0-4.1-3.3-7.3-7.4-7.3z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6.7v6.4M8.8 9.9h6.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
   close: ui('<path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
+  back: ui('<path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'),
   lock: ui('<rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/>'),
   mic: ui('<rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
   stop: ui('<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>'),
@@ -93,7 +94,8 @@ export const glyphSvg = (kind) => ui(GLYPH[kind] || GLYPH.none);
 
 // A note's pin on the map: pink, with the sign of its type
 const PIN_PATH = 'M17 1.8C9.2 1.8 2.9 7.9 2.9 15.5c0 9.3 10.9 20.9 13 23a1.6 1.6 0 0 0 2.2 0c2.1-2.1 13-13.7 13-23C31.1 7.9 24.8 1.8 17 1.8z';
-export const pinSvg = (kind) => `<svg viewBox="0 0 34 42" aria-hidden="true"><path d="${PIN_PATH}" fill="#f472b6" stroke="#0d0f17" stroke-width="2"/><g transform="translate(8.6 7.1) scale(.7)" color="#1f0a17">${GLYPH[kind] || GLYPH.none}</g></svg>`;
+// This phone's notes are pink; other phones' notes (1.15) a lighter pink
+export const pinSvg = (kind, other = false) => `<svg viewBox="0 0 34 42" aria-hidden="true"><path d="${PIN_PATH}" fill="${other ? '#fbcfe8' : '#f472b6'}" stroke="#0d0f17" stroke-width="2"/><g transform="translate(8.6 7.1) scale(.7)" color="#1f0a17">${GLYPH[kind] || GLYPH.none}</g></svg>`;
 
 // The car on the map: a ring with an arrow (the ring's colour comes from the stylesheet)
 export const CAR_SVG = '<svg viewBox="0 0 48 48" aria-hidden="true"><circle class="ring" cx="24" cy="24" r="20.25" fill="#1d1b31" stroke-width="3.5"/><path d="M24 12.5L32.5 32 24 27.5 15.5 32z" fill="#f2f3f7" stroke="#f2f3f7" stroke-width="1.5" stroke-linejoin="round"/></svg>';

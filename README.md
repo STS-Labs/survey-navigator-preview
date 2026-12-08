@@ -82,6 +82,23 @@ the type, and searches all notes in Supabase (see `supabase/README.md`).
   the office knows which car it came from.
 - Notes made on a practice drive are never sent, and go when the practice ends.
 
+Every phone's notes (1.15). Each phone also reads back what the other phones sent (the last 90 days), so
+that every car sees every note:
+
+- **შენიშვნების რუკა** (notes map) on the start screen opens the map without a route: every note of the
+  last 7, 30 (the first choice) or 90 days, this phone's in pink, other phones' in a lighter pink, those the
+  office marked done fainter. A tap opens the note to read and listen to: its type, the phone that made it,
+  when, the route, km and street. Notes are changed or deleted only while driving their route, on the phone
+  that made them. The arrow goes back.
+- While driving, other phones' notes along the route (from the last 30 days) are lighter pins, and come up
+  under the turn card like the phone's own, but not those marked done. A tap plays the note's voice.
+- The notes are read when the app opens, when the notes map opens, and every 3 minutes while driving or on
+  the notes map. Without a connection the last copy is shown; the voice of a note not heard before then
+  needs the internet.
+- Decided on 8 Dec 2026: anyone with the app can see the notes. The app and its key are public, so anyone
+  who finds the app can read the notes and play their voice; the database still gives out nothing else
+  (`supabase/README.md`).
+
 Sending. Each note goes out 16 seconds after its last change (so that an undo never reaches the office),
 voice clip first. Without a connection it waits: 15 seconds, then less often, up to every 5 minutes, and at
 once when the connection comes back or the app is opened again. Nothing is lost when the app is closed: the
@@ -92,8 +109,8 @@ stretches, the number of notes, and the driven track and missed stretches as GPX
 when the route is driven to the end.
 
 Where they go is set in `js/config.js`: the Supabase project's address and its publishable key, now those of
-the project **sts-nav**. Both are public by design (the key can only send, never read back). Without them,
-notes stay on the phone and the menu says so. Each phone makes up its own secret key on first use, so that
+the project **sts-nav**. Both are public by design (the key can send, and read back the notes, nothing more).
+Without them, notes stay on the phone and the menu says so. Each phone makes up its own secret key on first use, so that
 only that phone can change or delete what it sent; drivers don't sign in.
 
 ## How it works
@@ -159,7 +176,7 @@ node tests/plan_check.mjs day.gpx data/tbilisi-net.json       # wrong-way, banne
 timeout 300 node tests/drive_test.mjs day.gpx data/tbilisi-net.json   # whole-day simulated drives, pass/fail
 node tests/wayback_check.mjs day.gpx data/tbilisi-net.json    # a way back from every wrong street, pass/fail
 node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one drawing per instruction
-node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, day reports
+node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports
 ```
 
 (`data/batumi-net.json` for a Batumi day.) `route_check` exits 1 unless the whole route is matched to the
@@ -186,7 +203,8 @@ node tests/mock_supabase.mjs 8765 8766
 ```
 
 serves the app on http://localhost:8765, sending to a stand-in for the Supabase project on port 8766 that
-answers with the same checks and rules; http://localhost:8766/__mock/state shows what arrived.
+answers with the same checks and rules (and gives the notes back to every phone, as the notes map and the
+route read them); http://localhost:8766/__mock/state shows what arrived.
 `tests/notes_test.mjs` uses the same stand-in.
 
 ## Credits

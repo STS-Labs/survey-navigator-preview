@@ -202,6 +202,59 @@ const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km:
   check(sent(n.id), '"send now" sends a note at once, undo window or not');
 }
 
+// ---------------------------------------------------------------- every phone's notes, read back (1.15)
+{
+  const a = phone(), b = phone();
+  a.box.setPhone('მანქანა 1');
+  const n = a.box.add({ ...ROUTE, ...PLACE });
+  a.box.update(n.id, { cat: 'newlot', text: 'ახალი ავტოსადგომი ეზოში' });
+  await a.box.finish(n.id, { blob: voice(), dur: 6 });
+  await a.box.flush(true);
+  const gone = a.box.add({ ...ROUTE, ...PLACE, km: 30 });
+  await a.box.finish(gone.id, {});
+  await a.box.flush(true);
+  a.box.remove(gone.id);
+  await a.box.flush(true);                                             // sent, then deleted
+  check(b.box.others.length === 0 && b.box.sharedState().at === 0, 'before reading, a phone knows no other notes');
+  await b.box.fetchShared();
+  const seen = b.box.others.find((x) => x.id === n.id) || {};
+  check(seen.cat === 'newlot' && seen.text === 'ახალი ავტოსადგომი ეზოში' && seen.phone === 'მანქანა 1' && seen.route === 'დღე 8',
+    'another phone reads the note: its type, text, phone name and route');
+  check(seen.lat === PLACE.lat && seen.lon === PLACE.lon && seen.km === PLACE.km && seen.street === PLACE.street && seen.t === n.t && seen.shared,
+    'and its place, km, street and time');
+  check(seen.clip && seen.clip.dur === 6 && seen.clip.url === `${api.url}/storage/v1/object/public/clips/${n.id}.m4a`, 'and where its voice clip plays from');
+  const res = await fetch(seen.clip.url);
+  check(res.ok && (await res.arrayBuffer()).byteLength === 4000, 'the clip plays from that address, without the key');
+  check(!b.box.others.some((x) => x.id === gone.id) && !b.box.sharedById(gone.id), 'a note deleted after it went out is not read back');
+  await a.box.fetchShared();
+  check(a.box.sharedState().count > 0 && !a.box.others.some((x) => x.id === n.id) && !a.box.sharedById(n.id),
+    'the phone that made a note keeps showing its own copy, not the one read back');
+
+  const later = a.box.add({ ...ROUTE, ...PLACE, km: 31 });
+  await a.box.finish(later.id, {});
+  await a.box.flush(true);
+  await a.box.fetchShared();                                           // read back while this phone still holds it
+  a.box.remove(later.id);
+  await a.box.flush(true);                                             // the delete goes out: the phone lets it go
+  check(!a.box.byId(later.id) && !a.box.others.some((x) => x.id === later.id),
+    'a note this phone deleted is not shown as another phone\'s before the next read');
+
+  api.state.fail = { mode: 'net', count: 1 };
+  await b.box.fetchShared();
+  check(b.box.sharedState().err === 'net' && b.box.others.some((x) => x.id === n.id), 'no connection: the last copy stays');
+  const again = phone({ storage: b.storage, files: b.files }).box;
+  check(again.others.some((x) => x.id === n.id) && again.sharedState().at > 0, 'and is still there when the app is opened again');
+  api.state.fail = { mode: 'status', status: 404, count: 1 };          // a database without list_notes yet
+  await again.fetchShared();
+  check(again.sharedState().err === 'refused' && again.others.some((x) => x.id === n.id), 'a refusal (no list_notes yet) keeps the copy too');
+  await again.fetchShared();
+  check(again.sharedState().err === null, 'and the next read works again');
+
+  const none = phone({ url: '', key: '' }).box;
+  await none.fetchShared();
+  check(none.others.length === 0 && none.sharedState().at === 0, 'without the address and key, nothing is read');
+}
+
 await api.close();
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');
 process.exit(failures ? 1 : 0);
