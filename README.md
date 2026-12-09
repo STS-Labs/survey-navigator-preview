@@ -12,7 +12,7 @@ turn is missed, and keeps a record of what was really driven.
 
 1. Open the app's web address in Safari, then Share → Add to Home Screen.
 2. Open the app: the days are shown straight away as tiles with their length (and how far this phone got).
-   Tap the day (Tbilisi: **დღე 1** to **დღე 16**; Batumi: **ბათუმი 1**, **ბათუმი 2**… as they are added);
+   Tap the day (now **ბათუმი 1** and **Turnover ტესტი**; the Tbilisi days are hidden, see `js/days.js`);
    its GPX loads.
    Another route can still be opened from a file (**მარშრუტის ფაილის გახსნა (GPX)**).
 3. Mount the phone, connect the charger, tap **ნავიგაციის დაწყება** (start navigation).

@@ -3,13 +3,13 @@ import { prepare, parseGpx, Navigator, slice, pointAt, hashText, bearing, angleD
 import { SimCar } from './sim.js';
 import { STR, speech } from './i18n.js';
 import { arrowSvg, UI, CAR_SVG, pinSvg, glyphSvg } from './icons.js';
-import { SURVEY_DAYS, loadSurveyDay } from './days.js';
+import { SURVEY_DAYS, PICKER_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.17.0 (8 Dec 2026)';
+const APP_VERSION = '1.18.0 (10 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -182,7 +182,7 @@ function renderHome(msg = '') {
 // The bundled days as tiles: length, and how far this phone got on each
 function dayTiles() {
   const meta = store.get(K.dayMeta, {});
-  return `<div class="days">${SURVEY_DAYS.map(({ number, name }) => {
+  return `<div class="days">${PICKER_DAYS.map(({ number, name }) => {
     const m = meta[number];
     return `<button class="tile${day && m && m.hash === day.hash ? ' current' : ''}" data-day="${number}">
       <span class="t-name">${name ? esc(name) : T.dayNumber(number)}</span>${tileInfo(m)}</button>`;
@@ -205,7 +205,7 @@ async function fillDayTiles() {
   if (tilesChecked) return;
   tilesChecked = true;
   const meta = store.get(K.dayMeta, {});
-  for (const { number } of SURVEY_DAYS) {
+  for (const { number } of PICKER_DAYS) {
     try {
       const text = await loadSurveyDay(number);
       const hash = hashText(text);
