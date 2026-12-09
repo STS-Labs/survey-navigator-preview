@@ -1,7 +1,7 @@
 // Driver notes: kept on the phone, then sent to the database (js/notes.js), checked against the stand-in
 // database in tests/mock_supabase.mjs. The clock is the test's own, so the waiting is instant.
 //   node tests/notes_test.mjs
-import { createNotes } from '../js/notes.js';
+import { createNotes, uuid } from '../js/notes.js';
 import { startMock } from './mock_supabase.mjs';
 
 let failures = 0;
@@ -253,6 +253,75 @@ const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km:
   const none = phone({ url: '', key: '' }).box;
   await none.fetchShared();
   check(none.others.length === 0 && none.sharedState().at === 0, 'without the address and key, nothing is read');
+}
+
+// ---------------------------------------------------------------- coverage (1.17)
+{
+  const line = [4163000, 4162000, 120, 40, 95, -30, 200, 10];             // a packed line of the route
+  const A = phone(), B = phone(), id = uuid();
+  A.box.setPhone('მანქანა 1');
+  const drive = (m, extra = {}) => ({ id, rh: 'b1', route: 'ბათუმი 1', routeKm: 48.2, drivenKm: m / 1000, started: clock - 3600e3,
+    driven: [line], missed: [], drivenM: m, missedM: 0, pat: clock, ...extra });
+  A.box.putCoverage(drive(1500));
+  check(A.box.coverMine.length === 1 && A.box.coverState().waiting === 1, 'a drive\'s coverage is kept on the phone at once, waiting to go out');
+  await A.box.flush();
+  check(!api.state.coverage.get(id), 'nothing goes out in the 20 s after a change (it changes again while driving)');
+  tick(21000); await A.box.flush();
+  const row = api.state.coverage.get(id) || {};
+  check(row.route === 'ბათუმი 1' && row.phone === 'მანქანა 1' && row.route_hash === 'b1' && row.driven_km === 1.5
+    && JSON.stringify(row.driven) === JSON.stringify([line]) && row.started_at === new Date(clock - 21000 - 3600e3).toISOString(), 'then it arrives: route, phone, km, start and the lines');
+  check(A.box.coverState().waiting === 0 && A.box.state().notes === 0 && A.box.state().err === null, 'nothing left to send, and the notes\' status is untouched');
+  const sends = calls('save_coverage').length;
+  A.box.putCoverage(drive(1500));
+  tick(21000); await A.box.flush();
+  check(calls('save_coverage').length === sends, 'the same metres again: nothing goes out');
+
+  A.box.putCoverage(drive(4200, { driven: [line, [4163500, 4162000, 60, 60]] }));
+  tick(21000); await A.box.flush();
+  const grown = api.state.coverage.get(id);
+  check(grown.saves === 2 && grown.driven_km === 4.2 && grown.driven.length === 2, 'as the drive goes on, the same row is updated');
+
+  await B.box.fetchCoverage(true);
+  const got = B.box.coverOthers;
+  check(got.length === 1 && got[0].id === id && got[0].phone === 'მანქანა 1' && got[0].driven.length === 2 && got[0].drivenKm === 4.2
+    && got[0].route === 'ბათუმი 1', 'another phone reads every phone\'s coverage');
+  await A.box.fetchCoverage(true);
+  check(A.box.coverOthers.length === 0 && A.box.coverMine.length === 1, 'a phone\'s own drive is not counted twice');
+
+  A.box.putCoverage(drive(6000));
+  tick(21000); await A.box.flush();
+  await B.box.fetchCoverage(false);
+  const read = calls('list_coverage').at(-1);
+  check(read.args.changed_since != null && B.box.coverOthers.length === 1 && B.box.coverOthers[0].drivenKm === 6, 'the next read asks only for what changed, and replaces the drive');
+  const v = B.box.coverState().version;
+  await B.box.fetchCoverage(false);
+  check(B.box.coverState().version === v && B.box.coverOthers.length === 1, 'a read with nothing new changes nothing');
+  const reopened = phone({ storage: B.storage, files: B.files }).box;
+  check(reopened.coverOthers.length === 1 && reopened.coverState().at > 0, 'the last copy is still there when the app is opened again');
+
+  const other = phone().box;
+  other.putCoverage(drive(1, { route: 'x' }));
+  tick(21000); await other.flush();
+  check(api.state.coverage.get(id).driven_km === 6 && other.coverState().waiting === 1 && other.state().err === null && !other.coverState().missing,
+    'another phone can\'t change a drive (refused quietly, tried again later)');
+
+  // a database whose coverage migration hasn't run yet
+  const old = await startMock({ missing: ['save_coverage', 'list_coverage'] });
+  const C = phone({ url: old.url, key: old.key });
+  const n = C.box.add({ ...ROUTE, ...PLACE });
+  await C.box.finish(n.id, {});
+  C.box.putCoverage(drive(800, { id: uuid() }));
+  tick(21000); await C.box.flush();
+  check(old.state.notes.has(n.id) && C.box.state().err === null && C.box.coverState().missing && C.box.coverState().waiting === 1,
+    'without the coverage functions the notes still go, and the coverage waits on the phone');
+  await C.box.fetchCoverage(true);
+  check(C.box.coverState().missing && C.box.coverMine.length === 1 && C.box.coverOthers.length === 0, 'and the map keeps this phone\'s own');
+  await old.close();
+
+  const none = phone({ url: '', key: '' }).box;
+  none.putCoverage(drive(500, { id: uuid() }));
+  await none.flush(); await none.fetchCoverage(true);
+  check(none.coverMine.length === 1 && none.coverState().at === 0, 'without the address and key the coverage stays on the phone');
 }
 
 await api.close();

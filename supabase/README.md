@@ -1,9 +1,11 @@
 # Database for driver notes (Supabase)
 
 The phones send driver notes here as soon as they are saved, and a day report when the day is finished.
-Since app version 1.15 they also read every phone's notes back, for the notes map and for other cars' notes
-along the route. Drivers don't sign in. The team reads and searches everything in the Supabase dashboard.
-The rules are in `migrations/`: `20261207190000_driver_notes.sql`, then `20261208120000_phones_read_notes.sql`.
+Since app version 1.15 they also read every phone's notes back, for the map and for other cars' notes
+along the route. Since 1.17 they send their coverage while driving and read every phone's back, for the
+map's coverage layer. Drivers don't sign in. The team reads and searches everything in the Supabase
+dashboard. The rules are in `migrations/`: `20261207190000_driver_notes.sql`, then
+`20261208120000_phones_read_notes.sql`, then `20261208150000_coverage.sql`.
 
 The project is **sts-nav** (`https://hbbqspqjodryxgyahggu.supabase.co`), on Supabase's Free plan. It was set up
 on 8 Dec 2026 and checked end to end from this repo's sending code. Notes, edits, deletes and day reports
@@ -19,6 +21,7 @@ another phone's note.
 | `day_reports` | One row per finished day and phone: driven km, coverage, missed stretches, and the GPX files below |
 | bucket `clips` | Voice clips, `clips/<note id>.m4a` (from an iPhone; `.webm` from Chrome on Android). Public since 1.15: a clip plays from its address |
 | bucket `tracks` | Each day's driven track and missed stretches, as GPX |
+| `coverage` | Since 1.17: one row per phone and drive of a route: the driven and missed stretches as lines of the planned route (never the GPS track), driven km, the phone's name and the route. Updated about every 2 minutes while driving |
 
 ## Who can do what
 
@@ -27,8 +30,9 @@ another phone's note.
   secret key on first use, so only that phone can change or delete the notes it sent.
 - **Phones read** every phone's notes from the last 90 days through `list_notes()`: when and where, the
   type, the text, the phone's name, the route, the status and the clip's file name. They play the clips
-  from the public bucket. Deleted notes, the phones' keys, the day reports and the tables themselves stay
-  closed.
+  from the public bucket. Since 1.17 they also read every phone's coverage through `list_coverage()`:
+  the phone's name, the route, when the drive started, its km and its lines. Deleted notes, the phones'
+  keys, the day reports and the tables themselves stay closed.
 - **The team** works in the Supabase dashboard:
   - Searching: in the Table Editor, open `notes_list` and filter by text, street, type, route, phone,
     date or status.
@@ -46,8 +50,10 @@ is a team code typed once on each phone.
 1. **Create the project** at supabase.com. Region: Central EU (Frankfurt), the closest to Tbilisi. Neither the
    app nor the dashboard needs the database password, and it can be reset in the project's Database settings.
 2. **Run the SQL.** Open the SQL Editor, paste all of `migrations/20261207190000_driver_notes.sql`, then Run;
-   then the same with `migrations/20261208120000_phones_read_notes.sql`. The editor runs each as one
-   transaction: if anything fails, nothing is left behind.
+   then the same with `migrations/20261208120000_phones_read_notes.sql`, then
+   `migrations/20261208150000_coverage.sql` (1.17). The editor runs each as one transaction: if anything
+   fails, nothing is left behind. Until the coverage file has run, each phone keeps its coverage, shows it on
+   its own map, and sends it once the file has run.
 3. **Invite the team** to the organization (its Team page → Invite), as **Developer**. That is enough to
    search notes and mark them done. On the Free plan only owners and admins use up their own free projects.
 4. **Copy the app's keys.** In the project's API settings, copy the project URL and the *publishable* key

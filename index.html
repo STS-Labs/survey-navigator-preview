@@ -82,16 +82,17 @@
   <!-- A driver note: recording it, reading it, typing in it (while driving, and on the notes map) -->
   <section id="np" class="np glass out" hidden aria-live="polite"></section>
 
-  <!-- The notes map: every phone's notes, without a route -->
+  <!-- The map (1.17): every phone's notes, the parking lots and the coverage, each a layer; without a route -->
   <section id="nm" hidden>
     <div class="nm-bar glass" id="nmBar">
       <button id="nmBack" class="nm-back" aria-label="Back"></button>
       <div class="nm-tt">
-        <div class="nm-title" id="nmTitle"></div><div class="nm-sub" id="nmSub"></div>
-        <div class="seg3 nm-days" id="nmDays"><button data-days="7"></button><button data-days="30"></button><button data-days="90"></button></div>
+        <h1 class="nm-title" id="nmTitle"></h1><div class="nm-sub" id="nmSub" aria-live="polite"></div>
+        <div class="seg2 nm-city" id="nmCity" role="group"></div>
       </div>
+      <button id="nmLayersBtn" class="nm-back nm-layers-btn" aria-label="Layers" aria-expanded="false" aria-controls="nmPanel"></button>
     </div>
-    <div class="nm-none glass" id="nmNone" hidden></div>
+    <div class="nm-panel glass" id="nmPanel" role="dialog" aria-labelledby="nmPanelTitle" hidden></div>
   </section>
 
   <!-- Start screen -->

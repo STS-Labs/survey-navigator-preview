@@ -128,10 +128,17 @@ export const STR = {
     finishDay: 'Finish the day and send the report',
     reportSent: (t) => `Day report sent · ${t}`, reportWaiting: 'The day report goes out when there is internet',
     phoneName: 'This phone’s name', phonePh: 'e.g. Car 2', phoneHint: 'Shown with each note and day report, so the office knows where it came from.',
-    // the notes map (1.15)
-    notesMap: 'Notes map', back: 'Back', nmCount: (n) => (n === 1 ? '1 note' : `${n} notes`), nmDays: (d) => `${d} days`,
+    // the map (1.15 notes map; 1.17 every layer)
+    map: 'Map', back: 'Back', nmCount: (n) => (n === 1 ? '1 note' : `${n} notes`), nmDays: (d) => `${d} days`,
     nmUpdated: (t) => `updated ${t}`, nmLoading: 'loading…', nmOffline: 'no internet', nmError: 'could not load the notes',
-    nmNone: 'No notes in these days.', noteShared: 'Note', otherPhone: 'Unnamed phone', thisPhone: 'This phone', noteDone: 'Done',
+    noteShared: 'Note', otherPhone: 'Unnamed phone', thisPhone: 'This phone', noteDone: 'Done',
+    layers: 'Layers', layersOff: 'Every layer is off', close: 'Close',
+    layNotes: 'Notes', layLots: 'Parking lots', layCov: 'Coverage',
+    num: (n) => n.toLocaleString('en-US'),
+    lotsCount: (n) => (n === 1 ? '1 parking lot' : `${n} parking lots`), lotPlain: 'Parking lot', lotEv: 'With EV chargers',
+    covKm: (km) => `${km} km driven`, covNone: 'Nothing driven here yet', covDriven: 'Driven', covMissed: 'Missed',
+    covMine: 'This phone’s drives only', covError: 'could not load the coverage',
+    city: { tbilisi: 'Tbilisi', batumi: 'Batumi' },
     playFail: 'Could not play: it needs the internet',
   },
   ka: {
@@ -257,10 +264,17 @@ export const STR = {
     finishDay: 'დღის დასრულება და ანგარიშის გაგზავნა',
     reportSent: (t) => `დღის ანგარიში გაიგზავნა · ${t}`, reportWaiting: 'დღის ანგარიში გაიგზავნება, როცა ინტერნეტი იქნება',
     phoneName: 'ამ ტელეფონის სახელი', phonePh: 'მაგ. მანქანა 2', phoneHint: 'ჩანს ყოველ შენიშვნასა და დღის ანგარიშთან, რომ ოფისმა იცოდეს, საიდან მოვიდა.',
-    // the notes map (1.15)
-    notesMap: 'შენიშვნების რუკა', back: 'უკან', nmCount: (n) => `${n} შენიშვნა`, nmDays: (d) => `${d} დღე`,
+    // the map (1.15 notes map; 1.17 every layer)
+    map: 'რუკა', back: 'უკან', nmCount: (n) => `${n} შენიშვნა`, nmDays: (d) => `${d} დღე`,
     nmUpdated: (t) => `განახლდა ${t}`, nmLoading: 'იტვირთება…', nmOffline: 'ინტერნეტი არ არის', nmError: 'შენიშვნები ვერ ჩაიტვირთა',
-    nmNone: 'ამ დღეებში შენიშვნები არ არის.', noteShared: 'შენიშვნა', otherPhone: 'უსახელო ტელეფონი', thisPhone: 'ეს ტელეფონი', noteDone: 'დამუშავებულია',
+    noteShared: 'შენიშვნა', otherPhone: 'უსახელო ტელეფონი', thisPhone: 'ეს ტელეფონი', noteDone: 'დამუშავებულია',
+    layers: 'ფენები', layersOff: 'ყველა ფენა გამორთულია', close: 'დახურვა',
+    layNotes: 'შენიშვნები', layLots: 'ავტოსადგომები', layCov: 'დაფარვა',
+    num: (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0'),
+    lotsCount: (n) => `${n} ავტოსადგომი`, lotPlain: 'ავტოსადგომი', lotEv: 'ელექტრო დამტენით',
+    covKm: (km) => `${km} კმ გავლილი`, covNone: 'აქ ჯერ არაფერია გავლილი', covDriven: 'გავლილი', covMissed: 'გამოტოვებული',
+    covMine: 'მხოლოდ ამ ტელეფონის მგზავრობები', covError: 'დაფარვა ვერ ჩაიტვირთა',
+    city: { tbilisi: 'თბილისი', batumi: 'ბათუმი' },
     playFail: 'ჩანაწერი ვერ ჩაირთო: საჭიროა ინტერნეტი',
   },
 };

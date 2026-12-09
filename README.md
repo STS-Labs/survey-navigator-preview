@@ -86,19 +86,38 @@ the type, and searches all notes in Supabase (see `supabase/README.md`).
 Every phone's notes (1.15). Each phone also reads back what the other phones sent (the last 90 days), so
 that every car sees every note:
 
-- **შენიშვნების რუკა** (notes map) on the start screen opens the map without a route: every note of the
-  last 7, 30 (the first choice) or 90 days, this phone's in pink, other phones' in a lighter pink, those the
-  office marked done fainter. A tap opens the note to read and listen to: its type, the phone that made it,
-  when, the route, km and street. Notes are changed or deleted only while driving their route, on the phone
-  that made them. The arrow goes back.
+- **რუკა** (the map; until 1.17 the notes map) is the violet card on the start screen. It opens the map
+  without a route, with every note on it (below), the parking lots and the coverage (next section). A tap
+  on a pin opens the note to read and listen to: its type, the phone that made it, when, the route, km and
+  street. Notes are changed or deleted only while driving their route, on the phone that made them. The
+  arrow goes back.
+- The notes on the map are those of the last 7, 30 (the first choice) or 90 days (chosen in the layers card),
+  this phone's in pink, other phones' in a lighter pink, those the office marked done fainter.
 - While driving, other phones' notes along the route (from the last 30 days) are lighter pins, and come up
   under the turn card like the phone's own, but not those marked done. A tap plays the note's voice.
-- The notes are read when the app opens, when the notes map opens, and every 3 minutes while driving or on
-  the notes map. Without a connection the last copy is shown; the voice of a note not heard before then
-  needs the internet.
+- The notes are read when the app opens, when the map opens, and every 3 minutes while driving or on the
+  map. Without a connection the last copy is shown; the voice of a note not heard before then needs the
+  internet.
 - Decided on 8 Dec 2026: anyone with the app can see the notes. The app and its key are public, so anyone
   who finds the app can read the notes and play their voice; the database still gives out nothing else
   (`supabase/README.md`).
+
+The map (1.17). Everything on one map, each a layer:
+
+- **Layers.** The button at the top right opens the layers card: **შენიშვნები** (notes, with their days),
+  **ავტოსადგომები** (the parking lots: yellow, cyan with EV chargers) and **დაფარვა** (coverage). One tap
+  anywhere on a row switches it on or off; the choice is kept on the phone. While driving, the lots are
+  always shown and the coverage never, whatever the map screen's choice.
+- **Coverage.** Green: the stretches of a route a phone has driven; dashed red: the stretches a drive passed
+  by without driving them. Every phone's drives together, so where one drive missed a stretch that another
+  drove, it is green. Each phone sends its coverage about every 2 minutes while driving and when the drive
+  stops (practice drives never). Only lines of the planned route are sent, never the GPS track, so the way to
+  the start or home is never in it. Days driven before 1.17 are worked out once from the phone's saved
+  progress. Without the database (or before its coverage part is set up, `supabase/README.md`) a phone
+  shows its own drives only, and says so in the layers card.
+- **The bar** shows what the shown layers hold in the city in view: the notes, the km driven (a street
+  driven twice, or both ways, counts once) and the lots; **თბილისი** / **ბათუმი** go to that city. The map
+  opens on the city last looked at.
 
 Sending. Each note goes out 16 seconds after its last change (so that an undo never reaches the office),
 voice clip first. Without a connection it waits: 15 seconds, then less often, up to every 5 minutes, and at
@@ -124,6 +143,7 @@ only that phone can change or delete what it sent; drivers don't sign in.
 | Where am I | each GPS fix is matched only to the part of the route the car could have reached since the last fix, so a later pass of the same street never wins | `Navigator.update` |
 | Missed a turn | legal way back (one-way streets, OSM turn bans, closed gates and bollards where the street data lists them, U-turns discouraged) to the junction where the car left | `findWayBack` |
 | Coverage | the route is kept in 10 m pieces, ticked off from the car's own GPS track; anything behind the car not ticked is on the missed list | `Navigator.coverage` |
+| Coverage for the map | the ticked pieces joined into stretches, as lines of the route kept within 2 m and packed in 1e-5 degree steps (a whole day: 5-10 KB) | `drivenRanges`, `packLine` |
 
 Street data, one file per city: `data/tbilisi-net.json` (3.9 MB, 1.3 MB compressed) and
 `data/batumi-net.json` (1.3 MB, 0.44 MB compressed), all drivable OpenStreetMap streets with names, one-way
@@ -187,7 +207,8 @@ node tests/plan_check.mjs day.gpx data/tbilisi-net.json       # wrong-way, banne
 timeout 300 node tests/drive_test.mjs day.gpx data/tbilisi-net.json   # whole-day simulated drives, pass/fail
 node tests/wayback_check.mjs day.gpx data/tbilisi-net.json    # a way back from every wrong street, pass/fail
 node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one drawing per instruction
-node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports
+node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports, coverage
+node tests/cover_check.mjs [day.gpx] [net.json]              # coverage lines for the map: driven stretches, packed and back
 node tests/lots_check.mjs [parkings_2gis.geojson]           # both cities' lot files; with 2GIS's file, Batumi corner by corner
 ```
 

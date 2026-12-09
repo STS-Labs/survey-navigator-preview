@@ -78,6 +78,12 @@ export const UI = {
   mic: ui('<rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
   stop: ui('<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>'),
   playSm: ui('<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>'),
+  // the map and its layers (1.17)
+  map: ui('<path d="M3.5 6.3L9 4.1l6 2.2 5.5-2.2v13.6L15 19.9l-6-2.2-5.5 2.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 4.1v13.6M15 6.3v13.6" stroke="currentColor" stroke-width="2"/>'),
+  layers: ui('<path d="M12 3.6l8.6 4.6L12 12.8 3.4 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M4.6 12.2L12 16.2l7.4-4M4.6 16.1L12 20.1l7.4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  chev: ui('<path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+  lot: ui('<rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.7 16.8V7.4h3.1a2.9 2.9 0 010 5.8H9.7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  cov: ui('<path d="M3.8 18.6c3.2 0 3.6-4.4 6.6-4.4s3.2 2.6 5.4 2.6c2.6 0 2.2-9.6 4.6-11.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
 };
 
 // The sign of each type of driver note (24 x 24, in the current colour); 'none' is a note without a type

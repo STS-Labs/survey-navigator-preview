@@ -1,8 +1,10 @@
 // A stand-in for the team's Supabase project, for checking how the app sends driver notes without touching the
-// real one. It answers the four functions and the two buckets the way supabase/migrations/ sets them up:
+// real one. It answers the six functions and the two buckets the way supabase/migrations/ sets them up:
 // the same checks on every field, uploads only under the allowed names and types, no replacing a file
 // (a second upload is refused as a duplicate), a note or report changed only by the phone that sent it, every
-// phone's notes readable through list_notes, and the voice clips playable from their public address.
+// phone's notes readable through list_notes, and the voice clips playable from their public address. The
+// coverage (1.17): save_coverage and list_coverage; startMock({ missing: [...] }) plays a database whose
+// newer migrations haven't run (those functions are not found).
 //
 //   node tests/mock_supabase.mjs [appPort] [apiPort]
 // serves the app on http://localhost:<appPort> (default 8765) with js/config.js pointing at the stand-in on
@@ -38,8 +40,10 @@ const check = (ok, what) => { if (!ok) throw new PgError(400, '23514', `new row 
 const len = (v, max) => v == null || String(v).length <= max;
 const num = (v) => v == null || (typeof v === 'number' && Number.isFinite(v));
 
-export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = {}) {
-  const state = { notes: new Map(), reports: new Map(), files: new Map(), log: [], fail: null };
+export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400, missing = [] } = {}) {
+  const state = { notes: new Map(), reports: new Map(), coverage: new Map(), files: new Map(), log: [], fail: null };
+  let lastStamp = 0;                                     // now(), never the same twice (Postgres has microseconds)
+  const stamp = () => { lastStamp = Math.max(Date.now(), lastStamp + 1); return new Date(lastStamp).toISOString(); };
 
   const rpc = {
     save_note({ note: r, device_key }) {
@@ -87,7 +91,35 @@ export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = 
       if (old && old.device_hash !== h) throw new PgError(401, '42501', 'This report was sent from another phone.');
       state.reports.set(r.id, { ...r, device_hash: h, received_at: new Date().toISOString() });
     },
+    // one row per phone and drive; the same id updates it, only from the phone that sent it
+    save_coverage({ cov: c, device_key }) {
+      const h = hashOf(device_key);
+      if (JSON.stringify(c ?? null).length * 1.15 > 300000) throw new PgError(400, '22023', 'This coverage is too large.');
+      check(c && new RegExp(`^${UUID}$`).test(c.id), 'id is a uuid');
+      check(typeof c.route === 'string' && c.route.length > 0 && c.route.length <= 120, 'route');
+      check(len(c.phone, 60) && len(c.route_hash, 40), 'lengths');
+      check(Array.isArray(c.driven) && (c.missed == null || Array.isArray(c.missed)), 'coverage_driven_check');
+      check(num(c.route_km) && num(c.driven_km) && (c.started_at == null || !Number.isNaN(Date.parse(c.started_at))), 'numbers');
+      const old = state.coverage.get(c.id);
+      if (old && old.device_hash !== h) throw new PgError(401, '42501', 'This coverage was sent from another phone.');
+      const row = { id: c.id, phone: c.phone ?? null, route: c.route, route_hash: c.route_hash ?? null, route_km: c.route_km ?? null,
+        driven_km: c.driven_km ?? null, started_at: c.started_at ?? null, driven: c.driven, missed: c.missed ?? [] };
+      const at = stamp();
+      state.coverage.set(c.id, old ? { ...old, ...row, updated_at: at, saves: old.saves + 1 } : { ...row, device_hash: h, received_at: at, updated_at: at, saves: 1 });
+    },
+    // oldest change first, all or only what changed after a time; never the phone's hash
+    list_coverage({ changed_since = null } = {}) {
+      const from = changed_since == null ? -Infinity : Date.parse(changed_since);
+      if (Number.isNaN(from)) throw new PgError(400, '22007', `invalid input syntax for type timestamp with time zone: "${changed_since}"`);
+      return [...state.coverage.values()]
+        .filter((c) => Date.parse(c.updated_at) > from)
+        .sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at))
+        .slice(0, 1000)
+        .map((c) => ({ id: c.id, phone: c.phone, route: c.route, route_hash: c.route_hash, route_km: c.route_km, driven_km: c.driven_km,
+          started_at: c.started_at, updated_at: c.updated_at, driven: c.driven, missed: c.missed }));
+    },
   };
+  for (const name of missing) delete rpc[name];
 
   const send = (res, status, body) => {
     res.writeHead(status, { ...CORS, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) });
@@ -101,7 +133,7 @@ export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400 } = 
     const body = Buffer.concat(chunks);
     if (req.method === 'OPTIONS') { res.writeHead(200, CORS); res.end(); return; }
     if (url.pathname === '/__mock/state') {
-      return send(res, 200, { notes: [...state.notes.values()], reports: [...state.reports.values()],
+      return send(res, 200, { notes: [...state.notes.values()], reports: [...state.reports.values()], coverage: [...state.coverage.values()],
         files: [...state.files.entries()].map(([k, f]) => ({ path: k, type: f.type, size: f.data.length })), log: state.log });
     }
     if (url.pathname === '/__mock/fail') { state.fail = JSON.parse(body.toString() || 'null'); return send(res, 200, { ok: true }); }

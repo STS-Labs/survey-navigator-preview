@@ -505,6 +505,59 @@ export function slice(path, proj, a0, a1) {
   return out;
 }
 
+/* ------------------------------------------------------------------ coverage lines, small enough to send (1.17) */
+
+// A line of [lon, lat] with the corners that matter only: none moves the line more than `tol` metres
+function simplifyLL(pts, tol) {
+  const n = pts.length;
+  if (n < 3) return pts.slice();
+  const kx = 111320 * Math.cos(pts[0][1] * Math.PI / 180), ky = 110540;
+  const X = pts.map((p) => p[0] * kx), Y = pts.map((p) => p[1] * ky);
+  const keep = new Uint8Array(n);
+  keep[0] = keep[n - 1] = 1;
+  const stack = [[0, n - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const dx = X[b] - X[a], dy = Y[b] - Y[a], L2 = dx * dx + dy * dy;
+    let best = -1, bi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const t = L2 ? clamp(((X[i] - X[a]) * dx + (Y[i] - Y[a]) * dy) / L2, 0, 1) : 0;
+      const ex = X[a] + t * dx - X[i], ey = Y[a] + t * dy - Y[i], d = ex * ex + ey * ey;
+      if (d > best) { best = d; bi = i; }
+    }
+    if (bi > 0 && best > tol * tol) { keep[bi] = 1; stack.push([a, bi], [bi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+// A line as whole steps of 1e-5 degree (about a metre): the first corner, then the step to each next one.
+// null for a line too short to draw.
+export function packLine(coords, tol = 2) {
+  const out = [];
+  let px = 0, py = 0;
+  for (const [lo, la] of simplifyLL(coords, tol)) {
+    const x = Math.round(lo * 1e5), y = Math.round(la * 1e5);
+    if (out.length && x === px && y === py) continue;
+    out.push(out.length ? x - px : x, out.length ? y - py : y);
+    px = x; py = y;
+  }
+  return out.length >= 4 ? out : null;
+}
+
+// And back to [[lon, lat], ...]; anything malformed (it may come from any phone) is no line at all
+export function unpackLine(a) {
+  if (!Array.isArray(a) || a.length < 4 || a.length % 2 || a.length > 40000) return [];
+  const out = [];
+  let x = 0, y = 0;
+  for (let i = 0; i < a.length; i += 2) {
+    if (!Number.isInteger(a[i]) || !Number.isInteger(a[i + 1])) return [];
+    x += a[i]; y += a[i + 1];
+    if (Math.abs(x) > 18000000 || Math.abs(y) > 9000000) return [];
+    out.push([x / 1e5, y / 1e5]);
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ turn list */
 
 function turnKind(a) {
@@ -819,6 +872,18 @@ export class Navigator {
       else out.push([a, b]);
     }
     return { driven, missed: out, missedMeters: out.reduce((t, [a, b]) => t + b - a, 0) };
+  }
+
+  // The driven stretches, [[a, b], ...] in metres along the route: the ticked pieces, neighbours joined (1.17)
+  drivenRanges() {
+    const out = [], total = this.r.total;
+    for (let k = 0; k < this.pieces; k++) {
+      if (!this.cov[k]) continue;
+      const a = k * PIECE, b = Math.min(total, a + PIECE), last = out[out.length - 1];
+      if (last && a - last[1] < 0.01) last[1] = b;
+      else out.push([a, b]);
+    }
+    return out;
   }
 
   start(along = 0) {

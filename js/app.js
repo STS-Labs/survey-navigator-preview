@@ -1,22 +1,23 @@
 // STS NAV (Survey Navigator): the phone app around js/core.js (screens, map, GPS, voice, saving progress).
-import { prepare, parseGpx, Navigator, slice, pointAt, hashText, bearing, angleDiff } from './core.js';
+import { prepare, parseGpx, Navigator, slice, pointAt, hashText, bearing, angleDiff, packLine, unpackLine } from './core.js';
 import { SimCar } from './sim.js';
 import { STR, speech } from './i18n.js';
 import { arrowSvg, UI, CAR_SVG, pinSvg, glyphSvg } from './icons.js';
 import { SURVEY_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
-import { createNotes, idbFiles, NOTE_KINDS } from './notes.js';
+import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.16.0 (8 Dec 2026)';
+const APP_VERSION = '1.17.0 (8 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
+// The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
 const NETS = [
-  { url: 'data/tbilisi-net.json', bbox: [44.60, 41.60, 45.10, 41.86] },
-  { url: 'data/batumi-net.json', bbox: [41.53, 41.50, 41.77, 41.75] },
+  { id: 'tbilisi', url: 'data/tbilisi-net.json', bbox: [44.60, 41.60, 45.10, 41.86], centre: [44.7930, 41.7151], zoom: 12 },
+  { id: 'batumi', url: 'data/batumi-net.json', bbox: [41.53, 41.50, 41.77, 41.75], centre: [41.6400, 41.6240], zoom: 12.4 },
 ];
-const CITY = { lon: 44.7930, lat: 41.7151, zoom: 12 };     // where the map opens without a route (Tbilisi)
+const cityAt = (lon, lat) => NETS.find(({ bbox: [W, S, E, N] }) => lon >= W && lon <= E && lat >= S && lat <= N) || null;
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';      // recoloured to the night design on load
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
 const NEAR = 320, AHEAD = 1500;          // metres of route drawn bold / drawn at all ahead of the car
@@ -36,7 +37,8 @@ const K = { route: 'sn1.route', settings: 'sn1.settings', prog: (h) => 'sn1.prog
 
 // Screens in Georgian only. The voice is a choice (since 1.5.4): the recorded Georgian clips ('ka', the
 // default) or the phone's own English voice ('en'). The older 'voice' setting of 1.3 is not used any more.
-const settings = Object.assign({ showAll: false, muted: false, noteDays: 30 }, store.get(K.settings, {}), { lang: 'ka' });
+const settings = Object.assign({ showAll: false, muted: false, noteDays: 30, mapCity: null }, store.get(K.settings, {}), { lang: 'ka' });
+settings.layers = { notes: true, lots: true, cov: true, ...(settings.layers || {}) };    // the map's layers (1.17)
 delete settings.voice;
 if (![7, 30, 90].includes(settings.noteDays)) settings.noteDays = 30;      // the notes map's days (1.15)
 if (settings.voiceLang !== 'en') settings.voiceLang = 'ka';
@@ -106,8 +108,9 @@ async function openDay(text, persist = true, name = null) {
 function savedProgress() { return day ? store.get(K.prog(day.hash), null) : null; }
 
 function makeNav(restore = true) {
-  const n = new Navigator(day.route, day.net, day.proj);
-  if (restore) n.restore(savedProgress());
+  const n = new Navigator(day.route, day.net, day.proj), prog = restore ? savedProgress() : null;
+  n.restore(prog);
+  n.run = (prog && prog.run) || uuid();              // this drive of the route, for the coverage (1.17)
   return n;
 }
 
@@ -118,18 +121,18 @@ const errHtml = (msg) => (msg ? `<div class="errnote" role="alert"><b>!</b><span
 const loadingHtml = (text) => `<div class="wrap">${brandHtml()}<div class="loading" role="status"><span class="spinner"></span><span>${text}</span></div></div>`;
 
 function renderHome(msg = '') {
-  const fromNotes = screen === 'notes';
-  if (fromNotes) closePanel();
+  const fromMap = screen === 'map';
+  if (fromMap) { closePanel(); showLayers(false); }
   screen = 'home';
   $('nm').hidden = true; document.body.classList.remove('nm-on');
-  if (fromNotes) renderPins();                       // none on the start screen
+  if (fromMap) { renderPins(); applyLayers(); }     // no pins on the start screen; the lots back as when driving
   const h = $('home');
   h.hidden = false; $('navUi').hidden = true;
   if (!day) dayPickerOpen = true;                    // nothing loaded: the days are the first thing to see
   const foot = `<p class="credits">${T.about} · ${T.version} ${APP_VERSION}</p>`;
   const picker = `<section id="dayChoices" ${dayPickerOpen ? '' : 'hidden'}><h1 class="title">${T.chooseDay}</h1>${dayTiles()}</section>`;
   if (!day) {
-    h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${notesMapBtn()}${voiceRow()}${phoneRow()}${foot}</div>`;
+    h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${mapBtn()}${voiceRow()}${phoneRow()}${foot}</div>`;
   } else {
     const r = day.route, prog = savedProgress();
     const started = prog && prog.along > 20;
@@ -151,7 +154,7 @@ function renderHome(msg = '') {
         <button class="btn" id="hChooseDay" aria-expanded="${dayPickerOpen}" aria-controls="dayChoices">${T.chooseDay}</button>
         <button class="btn quiet" id="hOpen">${T.openAnother}</button>
       </div>
-      ${notesMapBtn()}${voiceRow()}${phoneRow()}${picker}${foot}</div>`;
+      ${mapBtn()}${voiceRow()}${phoneRow()}${picker}${foot}</div>`;
     drawMiniMap($('miniMap'));
     $('hStart').onclick = () => startNav({});
     if (started) $('hRestart').onclick = () => { if (confirm(T.restartConfirm)) startNav({ restart: true }); };
@@ -163,7 +166,7 @@ function renderHome(msg = '') {
     };
   }
   $('hOpen').onclick = () => $('file').click();
-  if ($('hNotesMap')) $('hNotesMap').onclick = () => openNotesMap();
+  $('hMap').onclick = () => openMap();
   bindVoiceRow(h);
   const phone = $('hPhone');
   if (phone) {
@@ -221,6 +224,7 @@ async function fillDayTiles() {
     } catch (e) { console.warn('day', number, e); }
     await new Promise((res) => setTimeout(res, 0));
   }
+  if (screen !== 'nav') backfillCoverage();          // with every day's file version known
 }
 
 function rememberDay(number) {
@@ -296,10 +300,11 @@ $('file').addEventListener('change', async (ev) => {
 function ensureMap() {
   if (map) return mapLoaded;
   lots = lots || loadLots().catch((e) => { console.warn('parking lots:', e); lots = null; return null; });
-  // at the route's start; without a route (the notes map), over the city
-  const [lat, lon] = day ? day.proj.toLL(day.route.X[0], day.route.Y[0]) : [CITY.lat, CITY.lon];
+  // at the route's start; without a route (the map screen), over its city
+  const city = mapCity();
+  const [lat, lon] = day ? day.proj.toLL(day.route.X[0], day.route.Y[0]) : [city.centre[1], city.centre[0]];
   map = new maplibregl.Map({
-    container: 'map', style: STYLE, center: [lon, lat], zoom: day ? 16 : CITY.zoom,
+    container: 'map', style: STYLE, center: [lon, lat], zoom: day ? 16 : city.zoom,
     attributionControl: false, maxPitch: 60, fadeDuration: 0, pitchWithRotate: false,
   });
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right');
@@ -435,9 +440,38 @@ function addRouteLayers() {
   }, firstLabel);
   chev('near-chev', 'near'); chev('far-chev', 'far'); chev('back-chev', 'back');
   addLotLayers(firstLabel);
+  addCoverLayers(firstLabel);                          // over the lots: Batumi's lots line the kerbs
   line('man-case', 'man', '#0d0f17', zw(8, 22), { top: true });
   line('man', 'man', '#f2f3f7', zw(4, 13), { top: true });
   map.addLayer({ id: 'manhead', type: 'symbol', source: 'manhead', layout: { 'icon-image': 'head', 'icon-rotate': ['get', 'b'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.45, 18, 1] } });
+}
+
+// The coverage (1.17), on the map screen only: every phone's driven stretches of its routes in green with a dark
+// edge, and the stretches a drive passed by in dashed red, over the parking lots and under the street names.
+// Where one drive missed a stretch that another drove, the green covers the red.
+const COVER = { driven: '#4ade80', missed: '#f87171', edge: '#0d0f17' };
+const COVER_LAYERS = ['cov-missed', 'cov-case', 'cov-driven'], LOT_LAYERS = ['lots-case', 'lots-fill', 'lots-edge', 'lots-dot'];
+function addCoverLayers(before) {
+  const empty = { type: 'FeatureCollection', features: [] };
+  for (const id of ['cov-driven', 'cov-missed']) map.addSource(id, { type: 'geojson', data: empty, tolerance: 0.3 });
+  const zw = (a, b) => ['interpolate', ['exponential', 1.6], ['zoom'], 11, a, 18, b];
+  map.addLayer({ id: 'cov-missed', type: 'line', source: 'cov-missed', layout: { visibility: 'none', 'line-join': 'round' },
+    paint: { 'line-color': COVER.missed, 'line-width': zw(1.4, 6), 'line-dasharray': [1.4, 1.1], 'line-opacity': 0.9 } }, before);
+  const round = { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' };
+  map.addLayer({ id: 'cov-case', type: 'line', source: 'cov-driven', layout: round,
+    paint: { 'line-color': COVER.edge, 'line-width': zw(3.6, 12), 'line-opacity': 0.85 } }, before);
+  map.addLayer({ id: 'cov-driven', type: 'line', source: 'cov-driven', layout: round,
+    paint: { 'line-color': COVER.driven, 'line-width': zw(2.2, 8) } }, before);
+}
+
+// What the map shows: on the map screen, the layers chosen there; while driving, the lots (always) and no coverage
+function applyLayers() {
+  if (!mapReady) return;
+  const onMap = screen === 'map', L = settings.layers;
+  const show = (ids, on) => { for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); };
+  show(LOT_LAYERS, !onMap || L.lots);
+  show(COVER_LAYERS, onMap && L.cov);
+  if (onMap && L.cov) drawCoverage();
 }
 
 // The parking lots, always on: yellow blocks with a dark edge (cyan where the lot has EV chargers), and a
@@ -505,7 +539,7 @@ function setHead(coords) {
 
 function mapPadding() {
   const land = innerWidth > innerHeight && innerHeight < 560;
-  if (screen === 'notes') return notesPadding(land);
+  if (screen === 'map') return mapScreenPadding(land);
   if (land) return { top: Math.round(innerHeight * 0.45), bottom: 20, left: Math.min(446, innerWidth * 0.48 + 16), right: 0 };
   const shown = $('bottom') && !$('navUi').hidden;
   // A note's card is open: the car goes between the turn card and the note card
@@ -624,7 +658,7 @@ function startNav({ restart = false, along = null }) {
 function stopNav() {
   if (rec) finishNote(true);
   closePanel(); hideSoon();
-  stopGps(); stopSim(false); saveProgress(); saveTrace();
+  stopGps(); stopSim(false); saveProgress(); saveTrace(); putCoverage();
   hideGpsHelp(); setPaused(false);
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   renderHome();
@@ -742,6 +776,7 @@ function handleFix(fix) {
   if (now - covAt > 10000) refreshCoverage();
   if (now - saveAt > 8000) saveProgress();
   if (now - traceAt > 60000) saveTrace();
+  if (now - coverPutAt > 120000) putCoverage();
 }
 
 function onEvent(e) {
@@ -753,7 +788,7 @@ function onEvent(e) {
     toast(T.skipped(T.dist(e.meters)), T.goBack, () => { if (nav.undoSkip()) rerender(nav.snapshot()); });
     refreshCoverage(true);
   }
-  if (e.type === 'done') { speak(e); refreshCoverage(true); saveProgress(); dayReport('arrived'); setTimeout(openMenu, 1500); }
+  if (e.type === 'done') { speak(e); refreshCoverage(true); saveProgress(); putCoverage(); dayReport('arrived'); setTimeout(openMenu, 1500); }
 }
 
 function kindText(m) {
@@ -958,7 +993,7 @@ function setPaused(on) {
 function pauseNav() {
   if (screen !== 'nav' || paused || !nav) return;
   if (sim) stopSim(false);
-  stopGps(); saveProgress(); saveTrace(); hideGpsHelp();
+  stopGps(); saveProgress(); saveTrace(); putCoverage(); hideGpsHelp();
   setPaused(true);
   stopVoice();
   speak({ type: 'paused' });
@@ -1284,7 +1319,7 @@ function addPin(note, drop) {
   el.addEventListener('click', (e) => {
     e.stopPropagation();
     const n = note.shared ? notes.sharedById(note.id) : notes.byId(note.id);
-    if (n && !rec) { openPanel('view', n); if (screen === 'notes') centreOn(n); }
+    if (n && !rec) { if (screen === 'map') showLayers(false); openPanel('view', n); if (screen === 'map') centreOn(n); }
   });
   const mk = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([note.lon, note.lat]).addTo(map);
   mk.sig = pinSig(note);
@@ -1310,15 +1345,15 @@ function nearOthers() {
   return [...notes.all.filter((n) => n.rh !== day.hash && !n.sim && !n.pending), ...notes.others]
     .filter((n) => n.t >= from && passesOf(n).length);
 }
-// The notes map: every note of the chosen days, this phone's and every other phone's
+// The map screen's notes: every note of the chosen days, this phone's and every other phone's
 function mapNotes() {
   const from = Date.now() - settings.noteDays * 864e5;
   return [...notes.all.filter((n) => !n.sim && !n.pending), ...notes.others].filter((n) => n.t >= from);
 }
-// The pins: driving, this route's notes and the notes along it from elsewhere; on the notes map, its notes
+// The pins: driving, this route's notes and the notes along it from elsewhere; on the map screen, its notes
 function renderPins() {
   if (!mapReady) return;
-  const list = screen === 'nav' ? [...routeNotes(), ...nearOthers()] : screen === 'notes' ? mapNotes() : [];
+  const list = screen === 'nav' ? [...routeNotes(), ...nearOthers()] : screen === 'map' && settings.layers.notes ? mapNotes() : [];
   const want = new Map(list.map((n) => [n.id, n]));
   for (const [id, mk] of [...pins]) if (!want.has(id) || mk.sig !== pinSig(want.get(id))) removePin(id);
   for (const n of want.values()) addPin(n, false);
@@ -1430,7 +1465,7 @@ function readHtml(note) {
 function openPanel(mode, note, play = false) {
   stopPlayback();
   if (panel && panel.mode === 'edit' && mode !== 'edit') saveEdit(false);
-  const ro = mode === 'view' && (!!note.shared || screen === 'notes');      // to read and listen to only
+  const ro = mode === 'view' && (!!note.shared || screen === 'map');        // to read and listen to only
   panel = { mode, id: note.id, edit: canEdit(), cat: note.cat, ro };
   const el = $('np');
   el.innerHTML = ro ? readHtml(note) : panelHtml(mode, note);
@@ -1602,18 +1637,20 @@ notes.subscribe(() => {
   document.querySelectorAll('[data-send]').forEach((el) => { el.className = 'sendline ' + l.cls; el.textContent = l.text; });
   document.querySelectorAll('[data-report]').forEach((el) => { el.textContent = rep; el.hidden = !rep; });
   if ($('mSendNow')) $('mSendNow').hidden = !(s.notes + s.reports);
-  if (screen === 'notes') { renderPins(); renderNotesBar(); if (!nm.fitted) fitNotes(false); }
+  if (screen === 'map') { renderPins(); drawCoverage(); renderMapBar(); renderLayers(); if (nm.fitted !== true) fitMap(false); }
   else if (screen === 'nav') renderPins();               // other phones' notes, read again
 });
-window.addEventListener('online', () => { notes.wake(); if (screen !== 'home') refreshShared(true); });
+window.addEventListener('online', () => { notes.wake(); if (screen !== 'home') { refreshShared(true); refreshCover(true); } });
 
-/* ------------------------------------------------------------------ the notes map (1.15) */
+/* ------------------------------------------------------------------ the map (1.15 notes map; 1.17 everything) */
 
-// Every phone's notes on the map, without a route: from the start screen, back with the arrow. The notes are
-// read again on the way in, and every 3 minutes while it is open (and while driving); without a connection
-// the last copy is shown.
-const nm = { fitted: false, bound: false };
-let sharedTry = 0;
+// Everything on one map, without a route: every phone's notes, the parking lots and every phone's coverage,
+// each a layer that can be switched off (the choice is remembered). From the start screen, back with the
+// arrow. The notes are read again on the way in, and every 3 minutes while it is open (and while driving);
+// the coverage in full on the way in, then only what changed, every 3 minutes. Without a connection the last
+// copy is shown.
+const nm = { fitted: false, bound: false, layersOpen: false, city: 'tbilisi' };
+let sharedTry = 0, coverTry = 0;
 function refreshShared(soon = false) {
   if (!notes.configured) return;
   const t = Date.now();
@@ -1621,37 +1658,65 @@ function refreshShared(soon = false) {
   sharedTry = t;
   notes.fetchShared();
 }
-setInterval(() => { if (screen !== 'home' && document.visibilityState === 'visible') refreshShared(); }, 30000);
+function refreshCover(soon = false, full = false) {
+  if (!notes.configured || screen !== 'map' || !settings.layers.cov) return;
+  const t = Date.now();
+  if (t - coverTry < (soon ? 15000 : SHARED_EVERY)) return;
+  coverTry = t;
+  notes.fetchCoverage(full);
+}
+setInterval(() => {
+  if (screen === 'home' || document.visibilityState !== 'visible') return;
+  refreshShared(); refreshCover();
+}, 30000);
 
-const notesMapBtn = () => (notes.configured ? `<button class="btn" id="hNotesMap">${T.notesMap}</button>` : '');
+// On the start screen: a card of its own, not one more grey button
+const mapBtn = () => `<button class="mapbtn" id="hMap"><span class="mb-icon">${UI.map}</span>
+  <span class="mb-text"><span class="mb-title">${T.map}</span><span class="mb-sub">${[notes.configured ? T.layNotes : '', T.layLots, T.layCov].filter(Boolean).join(' · ')}</span></span>
+  <span class="mb-go">${UI.chev}</span></button>`;
 
-function openNotesMap() {
+// The city the map screen opens on: the one last looked at there, else the loaded day's, else Tbilisi
+function mapCity() {
+  const last = NETS.find((c) => c.id === settings.mapCity);
+  if (last) return last;
+  const bb = day && day.route.bbox;
+  return (bb && cityAt((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2)) || NETS[0];
+}
+const viewCity = () => NETS.find((c) => c.id === nm.city) || NETS[0];
+const inCity = (city, lon, lat) => lon >= city.bbox[0] && lon <= city.bbox[2] && lat >= city.bbox[1] && lat <= city.bbox[3];
+
+function openMap() {
   if (screen !== 'home') return;
-  screen = 'notes';
+  screen = 'map';
   $('home').hidden = true; $('navUi').hidden = true;
   $('nm').hidden = false; document.body.classList.add('nm-on');
-  nm.fitted = false;
-  renderNotesBar();
-  refreshShared(true);
+  nm.fitted = false; nm.city = mapCity().id;
+  showLayers(false);
+  renderMapBar();
+  refreshShared(true); refreshCover(true, true);
   const loaded = ensureMap();
   carMarker.getElement().style.display = 'none';      // no car here
   if (!nm.bound) {                                     // once the map has been moved by hand, it stays where it is
     nm.bound = true;
-    map.on('movestart', (e) => { if (e.originalEvent && screen === 'notes') nm.fitted = true; });
+    map.on('movestart', (e) => { if (e.originalEvent && screen === 'map') nm.fitted = true; });
+    map.on('moveend', () => { if (screen === 'map') followCity(); });
+    map.on('click', () => { if (screen === 'map') showLayers(false); });
   }
   loaded.then(() => {
-    if (screen !== 'notes') return;
+    if (screen !== 'map') return;
     for (const id of ['all', 'missed', 'far', 'near', 'back', 'man']) setLine(id, null);   // no route here
     setHead(null);
     applyPadding();
+    applyLayers();
     renderPins();
-    fitNotes(false);
+    fitMap(false);
   });
+  backfillCoverage();
 }
-function closeNotesMap() { if (screen === 'notes') renderHome(); }
+function closeMap() { if (screen === 'map') renderHome(); }
 
 // The map's middle: below the bar (beside it, in landscape), above a note's card
-function notesPadding(land) {
+function mapScreenPadding(land) {
   const bar = $('nmBar').getBoundingClientRect();
   if (land) return { top: 16, bottom: 16, left: Math.round(bar.right + 8), right: 16 };
   const np = $('np'), top = Math.round(bar.bottom + 8);
@@ -1660,16 +1725,41 @@ function notesPadding(land) {
   return { top, bottom: Math.max(16, Math.min(bottom, innerHeight - top - 120)), left: 0, right: 0 };
 }
 
-// All the notes in view, flat and north up
-function fitNotes(glide) {
-  if (!mapReady || screen !== 'notes') return;
-  const list = mapNotes();
-  if (!list.length) return;
-  nm.fitted = true;
-  const b = new maplibregl.LngLatBounds();
-  for (const n of list) b.extend([n.lon, n.lat]);
+// On the way in, and after a city button: that city's notes and coverage (of the layers shown), flat and north
+// up. Until there are any, the whole city; when they come in, they are fitted unless the map was moved by hand.
+function fitMap(glide) {
+  if (!mapReady || screen !== 'map') return;
+  const city = viewCity(), L = settings.layers, b = new maplibregl.LngLatBounds();
+  let any = false;
+  const add = (lon, lat) => { if (inCity(city, lon, lat)) { b.extend([lon, lat]); any = true; } };
+  if (L.notes) for (const n of mapNotes()) add(n.lon, n.lat);
+  if (L.cov) for (const line of coverLines().driven) for (const [lon, lat] of line) add(lon, lat);
   applyPadding();
-  map.fitBounds(b, { padding: { top: 52, bottom: 24, left: 24, right: 24 }, bearing: 0, pitch: 0, maxZoom: 16, duration: glide ? 700 : 0 });
+  const how = { bearing: 0, pitch: 0, duration: glide ? 700 : 0 };
+  if (!any) {
+    if (nm.fitted === 'city') return;
+    nm.fitted = 'city';
+    map.easeTo({ ...how, center: city.centre, zoom: city.zoom });
+    return;
+  }
+  nm.fitted = true;
+  map.fitBounds(b, { ...how, padding: { top: 52, bottom: 24, left: 24, right: 24 }, maxZoom: 16 });
+}
+
+// The city under the middle of the map: its button lit and its numbers in the bar, and the map opens there
+// next time
+function followCity() {
+  const c = map.getCenter(), city = cityAt(c.lng, c.lat);
+  if (!city || city.id === nm.city) return;
+  nm.city = city.id; settings.mapCity = city.id; saveSettings();
+  renderMapBar(); renderLayers();
+}
+function chooseCity(id) {
+  nm.city = id; settings.mapCity = id; saveSettings();
+  nm.fitted = false;
+  closePanel();
+  renderMapBar(); renderLayers();
+  fitMap(true);
 }
 
 // The tapped note above its card, close enough to tell it from its neighbours (zoomed out, pins near each
@@ -1679,36 +1769,221 @@ function centreOn(n) {
   requestAnimationFrame(() => map.easeTo({ center: [n.lon, n.lat], zoom: Math.max(map.getZoom(), 14), padding: mapPadding(), duration: 700 }));
 }
 
-// The bar: how many notes, and how fresh they are
-function renderNotesBar() {
-  if (screen !== 'notes') return;
-  const list = mapNotes(), s = notes.sharedState();
-  const fresh = s.at ? T.nmUpdated(whenText(s.at)) : '';
-  const status = s.busy ? T.nmLoading : s.err === 'net' ? [T.nmOffline, fresh].filter(Boolean).join(' · ')
-    : s.err ? T.nmError : fresh;
-  $('nmSub').textContent = [T.nmCount(list.length), status].filter(Boolean).join(' · ');
-  $('nmDays').querySelectorAll('button').forEach((b) => {
-    const on = Number(b.dataset.days) === settings.noteDays;
-    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
-  });
-  $('nmNone').hidden = list.length > 0 || !s.at;          // "none" only once the notes have been read
+// What the shown layers hold in this city
+const cityNotes = (city) => mapNotes().filter((n) => inCity(city, n.lon, n.lat));
+let lotCounts = null, lotCounting = false;
+function cityLots(city) {
+  if (!lotCounts && lots && !lotCounting) {
+    lotCounting = true;
+    lots.then((data) => {
+      if (!data) { lotCounting = false; return; }
+      const counts = {};
+      for (const f of data.features) {
+        const g = f.geometry, [lon, lat] = g.type === 'Point' ? g.coordinates : g.coordinates[0][0];
+        const c = cityAt(lon, lat);
+        if (c) counts[c.id] = (counts[c.id] || 0) + 1;
+      }
+      lotCounts = counts;
+      renderMapBar(); renderLayers();
+    });
+  }
+  return lotCounts ? lotCounts[city.id] || 0 : null;
+}
+const kmText = (km) => (km < 10 ? km.toFixed(1) : String(Math.round(km)));
+
+// How fresh the shared copies are, or why they aren't
+function mapStatus() {
+  if (!notes.configured) return '';
+  const L = settings.layers, s = notes.sharedState(), cs = notes.coverState();
+  const reads = [L.notes && s, L.cov && cs].filter(Boolean);
+  if (!reads.length) return '';
+  if (reads.some((r) => r.busy)) return T.nmLoading;
+  const at = Math.max(...reads.map((r) => r.at || 0)), fresh = at ? T.nmUpdated(whenText(at)) : '';
+  if (reads.some((r) => r.err === 'net')) return [T.nmOffline, fresh].filter(Boolean).join(' · ');
+  if (L.notes && s.err) return T.nmError;
+  if (L.cov && cs.err && !cs.missing) return T.covError;
+  return fresh;
 }
 
-$('nmTitle').textContent = T.notesMap;
+// The bar: what the shown layers hold in the city in view, and the city buttons
+function renderMapBar() {
+  if (screen !== 'map') return;
+  const L = settings.layers, city = viewCity(), parts = [];
+  if (L.notes && notes.configured) parts.push(T.nmCount(cityNotes(city).length));
+  if (L.cov) { const km = cityKm(city); parts.push(km >= 0.05 ? T.covKm(kmText(km)) : T.covNone); }
+  if (L.lots) { const n = cityLots(city); if (n != null) parts.push(T.lotsCount(T.num(n))); }
+  const s = notes.sharedState(), cs = notes.coverState();
+  const busy = (L.notes && s.busy) || (L.cov && cs.busy), off = (L.notes && s.err === 'net') || (L.cov && cs.err === 'net');
+  if (busy) parts.push(T.nmLoading); else if (off) parts.push(T.nmOffline);
+  $('nmSub').textContent = parts.length ? parts.join(' · ') : T.layersOff;
+  $('nmCity').querySelectorAll('button').forEach((b) => {
+    const on = b.dataset.city === city.id;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  });
+}
+
+// The layers card: each layer switched on or off with one tap anywhere on its row, its key, and its numbers
+function renderLayers() {
+  const el = $('nmPanel');
+  if (!nm.layersOpen || screen !== 'map') return;
+  const L = settings.layers, city = viewCity(), cs = notes.coverState();
+  const key = (cls, text) => `<span class="key"><i class="${cls}"></i>${esc(text)}</span>`;
+  const row = (id, icon, name, detail, extra) => `<div class="lrow${L[id] ? ' on' : ''}">
+    <button class="lr-main" data-layer="${id}" role="switch" aria-checked="${!!L[id]}">
+      <span class="lr-icon lr-${id}">${icon}</span>
+      <span class="lr-text"><span class="lr-name">${name}</span><span class="lr-detail">${esc(detail)}</span></span>
+      <span class="switch" aria-hidden="true"><i></i></span></button>
+    ${L[id] ? `<div class="lr-extra">${extra}</div>` : ''}</div>`;
+  const days = `<div class="seg3 nm-days">${[7, 30, 90].map((d) => `<button data-days="${d}" class="${d === settings.noteDays ? 'on' : ''}" aria-pressed="${d === settings.noteDays}">${T.nmDays(d)}</button>`).join('')}</div>`;
+  const lotsN = cityLots(city), km = cityKm(city), status = mapStatus();
+  el.innerHTML = `<div class="lp-head"><h2 class="lp-title" id="nmPanelTitle">${T.layers}</h2>
+      <button class="lp-close" id="nmPanelClose" aria-label="${T.close}">${UI.close}</button></div>
+    ${notes.configured ? row('notes', UI.note, T.layNotes, `${T.nmCount(cityNotes(city).length)} · ${T.nmDays(settings.noteDays)}`, days) : ''}
+    ${row('lots', UI.lot, T.layLots, lotsN == null ? T.nmLoading : T.lotsCount(T.num(lotsN)), key('k-lot', T.lotPlain) + key('k-ev', T.lotEv))}
+    ${row('cov', UI.cov, T.layCov, km >= 0.05 ? T.covKm(kmText(km)) : T.covNone,
+    key('k-driven', T.covDriven) + key('k-missed', T.covMissed) + (!notes.configured || cs.missing ? `<span class="lr-note">${T.covMine}</span>` : ''))}
+    ${status ? `<p class="lp-status">${esc(status)}</p>` : ''}`;
+}
+function showLayers(on) {
+  on = !!on && screen === 'map';
+  nm.layersOpen = on;
+  const el = $('nmPanel'), btn = $('nmLayersBtn');
+  el.hidden = !on;
+  btn.classList.toggle('on', on); btn.setAttribute('aria-expanded', String(on));
+  if (!on) return;
+  closePanel();
+  const top = Math.round($('nmBar').getBoundingClientRect().bottom + 8);
+  el.style.top = top + 'px'; el.style.maxHeight = Math.max(160, innerHeight - top - 16) + 'px';
+  renderLayers();
+}
+function toggleLayer(id) {
+  settings.layers[id] = !settings.layers[id]; saveSettings();
+  if (id === 'notes' && !settings.layers.notes) closePanel();
+  applyLayers(); renderPins(); renderMapBar(); renderLayers();
+  if (id === 'cov' && settings.layers.cov) refreshCover(true, !notes.coverState().at);
+}
+function setNoteDays(days) {
+  if (days === settings.noteDays) return;
+  settings.noteDays = days; saveSettings();
+  closePanel();
+  renderPins(); renderMapBar(); renderLayers();
+}
+
+$('nmTitle').textContent = T.map;
 $('nmBack').innerHTML = UI.back;
 $('nmBack').setAttribute('aria-label', T.back);
-$('nmBack').onclick = () => closeNotesMap();
-$('nmNone').textContent = T.nmNone;
-$('nmDays').querySelectorAll('button').forEach((b) => {
-  b.textContent = T.nmDays(Number(b.dataset.days));
-  b.onclick = () => {
-    const days = Number(b.dataset.days);
-    if (days === settings.noteDays) return;
-    settings.noteDays = days; saveSettings();
-    closePanel();
-    renderPins(); renderNotesBar(); fitNotes(true);
-  };
-});
+$('nmBack').onclick = () => closeMap();
+$('nmLayersBtn').innerHTML = UI.layers;
+$('nmLayersBtn').setAttribute('aria-label', T.layers);
+$('nmLayersBtn').onclick = () => showLayers(!nm.layersOpen);
+$('nmPanel').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.layer) toggleLayer(b.dataset.layer);
+  else if (b.dataset.days) setNoteDays(Number(b.dataset.days));
+  else if (b.id === 'nmPanelClose') showLayers(false);
+};
+$('nmCity').innerHTML = NETS.map((c) => `<button data-city="${c.id}">${T.city[c.id]}</button>`).join('');
+$('nmCity').querySelectorAll('button').forEach((b) => { b.onclick = () => chooseCity(b.dataset.city); });
+
+/* the coverage layer (1.17) */
+
+// Every drive's lines, this phone's and every other phone's as last read, unpacked once per change
+const coverRuns = () => [...notes.coverMine, ...notes.coverOthers];
+let coverCache = { key: null, driven: [], missed: [], km: null }, coverDrawn = null;
+function coverLines() {
+  const runs = coverRuns(), key = runs.map((c) => `${c.id}:${c.at}`).join(',');
+  if (coverCache.key !== key) {
+    const get = (k) => runs.flatMap((c) => (Array.isArray(c[k]) ? c[k] : []).map(unpackLine).filter((l) => l.length > 1));
+    coverCache = { key, driven: get('driven'), missed: get('missed'), km: null };
+  }
+  return coverCache;
+}
+function drawCoverage() {
+  if (!mapReady || screen !== 'map' || !settings.layers.cov) return;
+  const c = coverLines();
+  if (coverDrawn === c.key) return;
+  coverDrawn = c.key;
+  const lines = (coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates } });
+  map.getSource('cov-driven').setData(lines(c.driven));
+  map.getSource('cov-missed').setData(lines(c.missed));
+}
+
+// Kilometres of street driven in a city, every drive together: a street driven twice, or both ways, counts
+// once. The lines are walked in steps of about 4 m; a step within 3 m of one already counted is not counted.
+function cityKm(city) {
+  const c = coverLines();
+  if (!c.km) {
+    const KX = 83100, KY = 111000, grid = new Map(), km = {};          // metres per degree, 41.7° N
+    const seen = (x, y) => {
+      const cx = Math.floor(x / 5), cy = Math.floor(y / 5);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const list = grid.get((cx + i) * 1e7 + cy + j);
+        if (list) for (const [px, py] of list) if ((px - x) ** 2 + (py - y) ** 2 < 9) return true;
+      }
+      return false;
+    };
+    for (const line of c.driven) {
+      for (let i = 1; i < line.length; i++) {
+        const x0 = line[i - 1][0] * KX, y0 = line[i - 1][1] * KY, x1 = line[i][0] * KX, y1 = line[i][1] * KY;
+        const len = Math.hypot(x1 - x0, y1 - y0), steps = Math.max(1, Math.round(len / 4));
+        for (let k = 0; k < steps; k++) {
+          const t = (k + 0.5) / steps, x = x0 + t * (x1 - x0), y = y0 + t * (y1 - y0);
+          if (seen(x, y)) continue;
+          const cell = Math.floor(x / 5) * 1e7 + Math.floor(y / 5);
+          if (!grid.has(cell)) grid.set(cell, []);
+          grid.get(cell).push([x, y]);
+          const at = cityAt(x / KX, y / KY);
+          if (at) km[at.id] = (km[at.id] || 0) + len / steps / 1000;
+        }
+      }
+    }
+    c.km = km;
+  }
+  return c.km[city.id] || 0;
+}
+
+// The days this phone drove before 1.17, or drove on without the coverage being kept: worked out once from
+// their saved progress, one day at a time, in the background, and never while driving
+let backfilling = false;
+async function backfillCoverage() {
+  if (backfilling) return;
+  backfilling = true;
+  try {
+    const meta = store.get(K.dayMeta, {}), mine = new Map(notes.coverMine.map((c) => [c.id, c]));
+    const todo = day ? [{ hash: day.hash, current: true }] : [];
+    for (const { number } of SURVEY_DAYS) {
+      const m = meta[number];
+      if (m && !(day && m.hash === day.hash)) todo.push({ hash: m.hash, number });
+    }
+    for (const t of todo) {
+      if (screen === 'nav' || sim) return;
+      const prog = store.get(K.prog(t.hash), null);
+      if (!prog || typeof prog.cov !== 'string') continue;
+      const have = prog.run && mine.get(prog.run);
+      if (have && (have.pat || 0) >= (prog.at || 0)) continue;
+      if (t.current && nav) { putCoverage(); continue; }   // the day in hand: its own drive, as it stands
+      let d = day;
+      if (!t.current) {
+        const text = await loadSurveyDay(t.number);
+        if (hashText(text) !== t.hash) continue;            // the file has changed since: that progress was on another route
+        const city = netFor(text), netDoc = await loadNetwork(city);
+        if (city && !netDoc) return;                         // without the street data the route would come out different
+        const entry = SURVEY_DAYS.find((x) => x.number === t.number), p = prepare(text, netDoc);
+        d = { hash: t.hash, name: (entry && entry.name) || T.dayNumber(t.number), route: p.route, proj: p.proj, net: p.net };
+      }
+      if (screen === 'nav' || sim) return;
+      const n = new Navigator(d.route, d.net, d.proj);
+      n.restore(prog);
+      const run = prog.run || uuid();
+      if (!prog.run) store.set(K.prog(t.hash), { ...prog, run });
+      const tr = store.get(K.trace(t.hash), null), c = coverOf(n, d, run, tr && tr.length ? tr[0][0] * 1000 : null);
+      if (c) notes.putCoverage({ ...c, pat: prog.at || 0 });
+      await new Promise((res) => setTimeout(res, 30));
+    }
+  } catch (e) { console.warn('coverage of earlier days', e); }
+  finally { backfilling = false; }
+}
 
 function phoneRow() {
   if (!notes.configured) return '';
@@ -1783,17 +2058,37 @@ async function shareGpx(text, kind) {
 
 /* ------------------------------------------------------------------ saving progress on this phone */
 
-function saveProgress() { if (nav && day && !sim) { saveAt = Date.now(); store.set(K.prog(day.hash), { ...nav.serialize(), at: saveAt }); } }
+function saveProgress() { if (nav && day && !sim) { saveAt = Date.now(); store.set(K.prog(day.hash), { ...nav.serialize(), at: saveAt, run: nav.run }); } }
+
+// This drive's coverage, for the map (1.17): every 2 minutes while driving, and whenever the drive stops. Never
+// from a practice drive.
+let coverPutAt = 0;
+function putCoverage() {
+  if (!nav || !day || sim) return;
+  coverPutAt = Date.now();
+  const c = coverOf(nav, day, nav.run, trace.length ? trace[0][0] * 1000 : null), prog = savedProgress();
+  if (c) notes.putCoverage({ ...c, pat: (prog && prog.at) || 0 });
+}
+// A drive's driven and missed stretches, as lines of the route itself: never the GPS track, so nothing of the
+// way to the start, or anywhere else off the route
+function coverOf(n, d, run, started) {
+  const R = d.route, P = d.proj, c = n.coverage(), r2 = (v) => Math.round(v * 100) / 100;
+  const pack = (ranges) => ranges.map(([a, b]) => packLine(slice(R, P, a, b))).filter(Boolean);
+  const driven = pack(n.drivenRanges()), missed = pack(c.missed);
+  if (!driven.length && !missed.length) return null;
+  return { id: run, rh: d.hash, route: d.name, routeKm: r2(R.total / 1000), drivenKm: r2(c.driven / 1000), started,
+    driven, missed, drivenM: Math.round(c.driven), missedM: Math.round(c.missedMeters) };
+}
 function saveTrace() {
   if (!day || sim) return;
   traceAt = Date.now();
   if (!store.set(K.trace(day.hash), trace)) store.set(K.trace(day.hash), trace.slice(-20000));
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { if (rec) finishNote(true); saveProgress(); saveTrace(); }
+  if (document.visibilityState === 'hidden') { if (rec) finishNote(true); saveProgress(); saveTrace(); if (screen === 'nav') putCoverage(); }
   else { if (screen === 'nav') keepAwake(); notes.wake(); if (screen !== 'home') refreshShared(); }
 });
-window.addEventListener('pagehide', () => { saveProgress(); saveTrace(); });
+window.addEventListener('pagehide', () => { saveProgress(); saveTrace(); if (screen === 'nav') putCoverage(); });
 
 async function keepAwake() {
   try { if ('wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); } } catch { /* not allowed now */ }
@@ -1920,7 +2215,7 @@ function startSim() {
   stopGps();
   // A practice drive never touches the real day: keep the real progress aside and put it back afterwards
   saveProgress(); saveTrace();
-  simBackup = { prog: nav.serialize(), trace };
+  simBackup = { prog: nav.serialize(), trace, run: nav.run };
   trace = [];
   sim = new SimCar(nav, { speed: 9, noise: 3, seed: (Date.now() & 0xffff) + 1, startAlong: nav.along });
   simClock = 0; simFed = -1;
@@ -1946,7 +2241,7 @@ function stopSim(restartGps = false) {
   $('simBar').hidden = true;
   applyPadding();
   if (wasSim && simBackup) {
-    nav = makeNav(false); nav.restore(simBackup.prog); trace = simBackup.trace; simBackup = null;
+    nav = makeNav(false); nav.restore(simBackup.prog); nav.run = simBackup.run || nav.run; trace = simBackup.trace; simBackup = null;
     if (screen === 'nav') nav.start(nav.along);
     refreshCoverage(false);
   }
@@ -2021,7 +2316,11 @@ window.__sn = {
   note: () => startNote(), endNote: (keep = true) => finishNote(keep), report: (how = 'by_hand') => dayReport(how),
   get notes() { return notes.all; }, get noteState() { return notes.state(); }, sendNotes: () => notes.flush(true),
   get panel() { return panel && { ...panel }; }, get recording() { return rec && { mode: rec.mode, id: rec.note.id }; },
-  notesMap: () => openNotesMap(), closeNotesMap: () => closeNotesMap(), get screen() { return screen; },
+  openMap: () => openMap(), closeMap: () => closeMap(), get screen() { return screen; },
+  layers: (on) => { if (on) for (const k of Object.keys(on)) if (!!settings.layers[k] !== !!on[k]) toggleLayer(k); return { ...settings.layers }; },
+  showLayers: (on = true) => showLayers(on), city: (id) => chooseCity(id), get mapCity() { return nm.city; },
+  putCoverage: () => putCoverage(), backfill: () => backfillCoverage(), fetchCoverage: (full = true) => notes.fetchCoverage(full),
+  get cover() { return { mine: notes.coverMine.length, others: notes.coverOthers.length, state: notes.coverState(), lines: coverLines().driven.length, km: Object.fromEntries(NETS.map((c) => [c.id, cityKm(c)])) }; },
   get shared() { return notes.others; }, get sharedState() { return notes.sharedState(); }, fetchShared: () => notes.fetchShared(),
   get pins() { return [...pins].map(([id, mk]) => ({ id, cls: mk.getElement().className })); },
   get nav() { return nav; }, get map() { return map; }, get day() { return day; },

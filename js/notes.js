@@ -7,18 +7,25 @@
 // database. Its voice clip is uploaded first. Whatever fails is tried again: within minutes after a lost
 // connection, less and less often (up to once an hour) when the server refuses it. Notes made on a practice
 // drive are never sent, and are gone when the practice ends.
+//
+// Coverage (1.17): the stretches of each route this phone has driven, and those it passed by, as lines of the
+// route itself (never the GPS track), for the map's coverage layer. Kept here, replaced as the drive goes on,
+// sent a little after each change; every phone's is read back for the map.
 
 export const NOTE_KINDS = ['closed', 'works', 'hidden', 'newlot', 'nolot', 'other'];
 const DB_KIND = { closed: 'street_closed', works: 'roadworks', hidden: 'lot_not_visible', newlot: 'new_lot', nolot: 'no_lot', other: 'other' };
 
 const CAT = Object.fromEntries(Object.entries(DB_KIND).map(([c, k]) => [k, c]));
 
-const K = { notes: 'sn1.notes', reports: 'sn1.reports', last: 'sn1.lastreport', device: 'sn1.device', phone: 'sn1.phone', shared: 'sn1.shared' };
+const K = { notes: 'sn1.notes', reports: 'sn1.reports', last: 'sn1.lastreport', device: 'sn1.device', phone: 'sn1.phone', shared: 'sn1.shared',
+  cover: 'sn1.cover', coverShared: 'sn1.covershared' };
 const HOLD = 16000;             // ms after a note's last change before it goes out (the undo message shows for 15 s)
 const KEEP_DAYS = 30;           // sent notes older than this are let go from the phone
 const MAX_REPORTS = 10;         // day reports waiting to go out, at most (each holds the day's GPX files)
 const TIMEOUT = 45000;          // ms for one request
 const SHARED_DAYS = 90;         // every phone's notes are read back from this many days
+const COVER_HOLD = 20000;       // ms after a drive's coverage last changed before it goes out
+const MAX_COVER = 60;           // this phone's drives kept for the map (the oldest that went out are let go first)
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const iso = (t) => new Date(t).toISOString();
@@ -87,9 +94,23 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   let shared = storage.get(K.shared, null);              // every phone's notes, as last read: { at, list }
   if (!shared || !Array.isArray(shared.list)) shared = { at: 0, list: [] };
   const sharedStatus = { busy: false, err: null };
+  let cover = storage.get(K.cover, []);                  // this phone's drives: { id, rh, route, driven, missed, ... }
+  if (!Array.isArray(cover)) cover = [];
+  let coverShared = storage.get(K.coverShared, null);    // every phone's, as last read: { at, upTo, list }
+  if (!coverShared || !Array.isArray(coverShared.list)) coverShared = { at: 0, upTo: null, list: [] };
+  const coverStatus = { busy: false, err: null, missing: false };
+  let coverVersion = 0;                                  // goes up whenever there is something new to draw
 
   const saveNotes = () => storage.set(K.notes, notes);
   const saveReports = () => storage.set(K.reports, reports);
+  // When the phone's storage is full, the oldest drives that went out make room (the database has them)
+  function saveCover() {
+    while (!storage.set(K.cover, cover)) {
+      const i = cover.findIndex((c) => c.sv >= c.v);
+      if (i < 0) return;
+      cover.splice(i, 1);
+    }
+  }
   const emit = () => { for (const fn of listeners) { try { fn(); } catch (e) { console.warn(e); } } };
   const changed = () => { saveNotes(); plan(); emit(); };
   const find = (id) => notes.find((n) => n.id === id);
@@ -167,6 +188,27 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     return r;
   }
   const dropReportFiles = (r) => { for (const part of ['driven', 'missed']) files.del(`gpx:${r.id}-${part}`).catch(() => {}); };
+
+  // A drive's coverage, new or grown: { id (one per drive of a route), rh, route, routeKm, drivenKm, started,
+  // driven, missed (packed lines), drivenM, missedM }. Nothing changes if the metres haven't.
+  function putCoverage(fields) {
+    let c = cover.find((x) => x.id === fields.id);
+    if (c && c.drivenM === fields.drivenM && c.missedM === fields.missedM && c.route === fields.route) {
+      if (fields.pat > (c.pat || 0)) { c.pat = fields.pat; saveCover(); }
+      return c;
+    }
+    if (!c) { c = { id: fields.id, v: 0, sv: 0 }; cover.push(c); }
+    Object.assign(c, fields, { v: c.v + 1, at: now() });
+    cover.sort((a, b) => a.at - b.at);
+    while (cover.length > MAX_COVER) {
+      const i = cover.findIndex((x) => x.sv >= x.v);
+      if (i < 0) break;
+      cover.splice(i, 1);
+    }
+    coverVersion++;
+    saveCover(); plan(); emit();
+    return c;
+  }
 
   // Notes deleted before they ever went out, and old notes long since sent, are let go
   function cleanup() {
@@ -266,6 +308,21 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     storage.set(K.last, last);
   }
 
+  const coverRow = (c) => ({
+    id: c.id, phone: phone || null, route: String(c.route || '-').slice(0, 120), route_hash: c.rh ? String(c.rh).slice(0, 40) : null,
+    route_km: c.routeKm ?? null, driven_km: c.drivenKm ?? null, started_at: c.started ? iso(c.started) : null,
+    driven: c.driven || [], missed: c.missed || [],
+  });
+  const coverDue = (c) => Math.max((c.at || 0) + COVER_HOLD, c.retryAt || 0);
+  async function sendCover(c) {
+    const v = c.v;
+    await rpc('save_coverage', { cov: coverRow(c), device_key: device });
+    c.sv = Math.max(c.sv || 0, v);
+    coverStatus.missing = false;
+  }
+  // A database that doesn't have the coverage functions yet (its migration hasn't been run)
+  const noFunction = (e) => !!e && e.status === 404 && /PGRST202|Could not find the function/.test(e.body || e.message || '');
+
   // Send whatever is due, one thing after another. A lost connection stops the round (and the next one
   // waits 15 s, then longer, up to 5 min); a refusal only holds back the note or report it was about.
   // force ("send now"): everything waiting, at once.
@@ -281,12 +338,14 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     const jobs = [
       ...notes.filter((n) => wants(n) && (force || dueAt(n) <= now())).map((n) => [n, sendNote]),
       ...reports.filter((r) => force || (r.retryAt || 0) <= now()).map((r) => [r, sendReport]),
+      // coverage goes last, and quietly: a refusal there never shows as notes not sent
+      ...cover.filter((c) => c.sv < c.v && (force || coverDue(c) <= now())).map((c) => [c, sendCover, true]),
     ];
-    for (const [item, go] of jobs) {
+    for (const [item, go, quiet] of jobs) {
       try { await go(item, force); item.tries = 0; item.retryAt = 0; item.err = null; sent = true; }
       catch (e) {
         if (e.net) { lost = true; break; }
-        refused = true;
+        if (quiet) { if (noFunction(e)) coverStatus.missing = true; } else refused = true;
         item.tries = (item.tries || 0) + 1;
         item.retryAt = now() + Math.min(3600000, 60000 * 2 ** Math.min(6, item.tries - 1));
         item.err = String((e && e.message) || e).slice(0, 300);
@@ -297,7 +356,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     if (lost) { backoff = Math.min(300000, backoff ? backoff * 2 : 15000); pauseUntil = now() + backoff; } else backoff = 0;
     status.err = lost ? 'net' : refused ? 'refused' : null;
     if (sent) status.okAt = now();
-    cleanup(); saveNotes(); saveReports(); plan(); emit();
+    cleanup(); saveNotes(); saveReports(); saveCover(); plan(); emit();
   }
 
   // ---------------------------------------------------------------- every phone's notes, read back
@@ -335,6 +394,45 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     }
   }
 
+  // ---------------------------------------------------------------- every phone's coverage, read back (1.17)
+
+  const coverUsable = (r) => r && typeof r.id === 'string' && Array.isArray(r.driven) && !Number.isNaN(Date.parse(r.updated_at));
+  const coverFromRow = (r) => ({
+    id: r.id, phone: r.phone || '', route: r.route || '', rh: r.route_hash || '',
+    routeKm: r.route_km == null ? null : Number(r.route_km), drivenKm: r.driven_km == null ? null : Number(r.driven_km),
+    started: r.started_at ? Date.parse(r.started_at) : null, at: Date.parse(r.updated_at),
+    driven: r.driven, missed: Array.isArray(r.missed) ? r.missed : [], shared: true,
+  });
+
+  // Everything (full), or only what changed since the last read. A failure keeps the last copy.
+  async function fetchCoverage(full = false) {
+    if (!configured || coverStatus.busy) return;
+    coverStatus.busy = true; emit();
+    try {
+      const since = full ? null : coverShared.upTo;
+      const r = await call('/rest/v1/rpc/list_coverage', { body: JSON.stringify({ changed_since: since }), type: 'application/json' });
+      const rows = await r.json();
+      if (!Array.isArray(rows)) throw new Error('not a list of drives');
+      const byId = new Map(since ? coverShared.list.map((c) => [c.id, c]) : []);
+      let upTo = since, changedAny = !since;
+      for (const row of rows) {
+        if (!coverUsable(row)) continue;
+        byId.set(row.id, coverFromRow(row)); changedAny = true;
+        if (!upTo || Date.parse(row.updated_at) > Date.parse(upTo)) upTo = row.updated_at;
+      }
+      coverShared = { at: now(), upTo, list: [...byId.values()] };
+      storage.set(K.coverShared, coverShared);            // a full phone keeps it in memory only
+      if (changedAny) coverVersion++;
+      coverStatus.err = null; coverStatus.missing = false;
+    } catch (e) {
+      coverStatus.err = e && e.net ? 'net' : 'refused';
+      if (noFunction(e)) coverStatus.missing = true;
+      console.warn('STS NAV: coverage not read', (e && e.message) || e);
+    } finally {
+      coverStatus.busy = false; emit();
+    }
+  }
+
   // The next time something is worth trying
   function plan() {
     cancel(timer); timer = null;
@@ -342,6 +440,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     let next = Infinity;
     for (const n of notes) if (wants(n)) next = Math.min(next, dueAt(n));
     for (const r of reports) next = Math.min(next, r.retryAt || 0);
+    for (const c of cover) if (c.sv < c.v) next = Math.min(next, coverDue(c));
     if (next === Infinity) return;
     const wait = Math.max(next, pauseUntil) - now();
     timer = later(() => flush(), Math.min(3600000, Math.max(300, wait)));
@@ -368,6 +467,12 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     sharedById: (id) => (find(id) ? null : shared.list.find((n) => n.id === id) || null),
     sharedState: () => ({ at: shared.at, busy: sharedStatus.busy, err: sharedStatus.err, count: shared.list.length }),
     fetchShared,
+    // coverage (1.17): this phone's drives, and every other phone's as last read
+    get coverMine() { return cover; },
+    get coverOthers() { const mine = new Set(cover.map((c) => c.id)); return coverShared.list.filter((c) => !mine.has(c.id)); },
+    coverState: () => ({ at: coverShared.at, busy: coverStatus.busy, err: coverStatus.err, missing: coverStatus.missing,
+      version: coverVersion, waiting: cover.filter((c) => c.sv < c.v).length }),
+    putCoverage, fetchCoverage,
     forRoute: (rh) => notes.filter((n) => !n.del && n.rh === rh),
     byId: (id) => { const n = find(id); return n && !n.del ? n : null; },
     isSent: (id) => { const n = find(id); return !!n && n.sv >= n.v; },
