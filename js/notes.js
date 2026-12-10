@@ -11,6 +11,10 @@
 // Coverage (1.17): the stretches of each route this phone has driven, and those it passed by, as lines of the
 // route itself (never the GPS track), for the map's coverage layer. Kept here, replaced as the drive goes on,
 // sent a little after each change; every phone's is read back for the map.
+//
+// Since 1.19 any phone's note can be deleted on the map. This phone's own goes as before; another phone's is
+// deleted for everyone at once (supabase/migrations/20261210120000_remove_notes.sql), and the phone that made it
+// stops showing it too once it has read the notes again. The database keeps every deleted note.
 
 export const NOTE_KINDS = ['closed', 'works', 'hidden', 'newlot', 'nolot', 'other'];
 const DB_KIND = { closed: 'street_closed', works: 'roadworks', hidden: 'lot_not_visible', newlot: 'new_lot', nolot: 'no_lot', other: 'other' };
@@ -26,6 +30,8 @@ const TIMEOUT = 45000;          // ms for one request
 const SHARED_DAYS = 90;         // every phone's notes are read back from this many days
 const COVER_HOLD = 20000;       // ms after a drive's coverage last changed before it goes out
 const MAX_COVER = 60;           // this phone's drives kept for the map (the oldest that went out are let go first)
+const QUICK = 15000;            // ms for a request somebody is waiting for on the screen
+const MAX_LIST = 2000;          // the database lists at most this many notes: a longer list is cut
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const iso = (t) => new Date(t).toISOString();
@@ -227,12 +233,12 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   const dueAt = (n) => Math.max(n.at + HOLD, n.retryAt || 0);
   const clipName = (n) => `${n.id}.${clipFile(n.clip && n.clip.mime).ext}`;
 
-  async function call(path, { body, type, headers = {} }) {
+  async function call(path, { body, type, headers = {}, timeout = TIMEOUT }) {
     const h = { apikey, ...headers };
     if (apikey.startsWith('eyJ')) h.Authorization = `Bearer ${apikey}`;      // an older project's anon key (a JWT) goes in both
     if (type) h['Content-Type'] = type;
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
-    const tm = ac && setTimeout(() => ac.abort(), TIMEOUT);
+    const tm = ac && setTimeout(() => ac.abort(), timeout);
     let r;
     try { r = await request(base + path, { method: 'POST', headers: h, body, cache: 'no-store', signal: ac ? ac.signal : undefined }); }
     catch (e) { throw Object.assign(new Error('no connection (' + ((e && e.message) || e) + ')'), { net: true }); }
@@ -243,7 +249,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     if (r.status >= 500 || r.status === 408 || r.status === 429) err.net = true;     // the server's trouble: soon again
     throw err;
   }
-  const rpc = (fn, args) => call(`/rest/v1/rpc/${fn}`, { body: JSON.stringify(args), type: 'application/json' });
+  const rpc = (fn, args, timeout) => call(`/rest/v1/rpc/${fn}`, { body: JSON.stringify(args), type: 'application/json', timeout });
   async function upload(bucket, name, blob, type) {
     try { await call(`/storage/v1/object/${bucket}/${name}`, { body: blob, type }); }
     catch (e) {
@@ -270,6 +276,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
         await rpc('delete_note', { note_id: n.id, device_key: device });
         notes = notes.filter((x) => x !== n);
         files.del('clip:' + n.id).catch(() => {});
+        decided.set(n.id, { at: now(), note: null });
         forgetShared(n.id);                              // not shown again as another phone's before the next read
         return;
       }
@@ -281,7 +288,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
         if (n.del) return;                               // deleted while the sound went up
       }
       await rpc('save_note', { note: noteRow(n), device_key: device });
-      n.sv = Math.max(n.sv || 0, v);
+      n.sv = Math.max(n.sv || 0, v); n.sat = now();
     } finally { inflight.delete(n.id); }
   }
 
@@ -373,6 +380,9 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     shared = { ...shared, list: shared.list.filter((x) => x.id !== id) };
     storage.set(K.shared, shared);
   }
+  // Deleted or brought back from this phone, { at, note (null: deleted) }: a read that was already under way then
+  // doesn't know it yet, and must not undo it
+  const decided = new Map();
   const usable = (r) => r && typeof r.id === 'string' && Number.isFinite(r.lat) && Number.isFinite(r.lon) && !Number.isNaN(Date.parse(r.created_at));
 
   // Read every phone's notes. A failure keeps the last copy (and says why: no connection, or refused).
@@ -380,11 +390,19 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     if (!configured || sharedStatus.busy) return;
     sharedStatus.busy = true; emit();
     try {
-      const r = await call('/rest/v1/rpc/list_notes', { body: JSON.stringify({ since: iso(now() - SHARED_DAYS * 864e5) }), type: 'application/json' });
+      const began = now(), from = began - SHARED_DAYS * 864e5;
+      const r = await call('/rest/v1/rpc/list_notes', { body: JSON.stringify({ since: iso(from) }), type: 'application/json' });
       const rows = await r.json();
       if (!Array.isArray(rows)) throw new Error('not a list of notes');
-      shared = { at: now(), list: rows.filter(usable).map(fromRow) };
+      let list = rows.filter(usable).map(fromRow);
+      for (const [id, d] of decided) {
+        if (d.at < began) { decided.delete(id); continue; }                  // this read knows it
+        list = list.filter((n) => n.id !== id);
+        if (d.note) list.push(d.note);
+      }
+      shared = { at: now(), list: list.sort((a, b) => b.t - a.t) };
       storage.set(K.shared, shared);
+      if (rows.length < MAX_LIST) noticeGone(began, from + 864e5);
       sharedStatus.err = null;
     } catch (e) {
       sharedStatus.err = e && e.net ? 'net' : 'refused';
@@ -392,6 +410,49 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     } finally {
       sharedStatus.busy = false; emit();
     }
+  }
+
+  // A note of this phone that was sent, and that the database no longer lists, has been deleted on another phone's
+  // map (or in the office): it goes from here too, and comes back if it is brought back there (1.19)
+  function noticeGone(began, since) {
+    const listed = new Set(shared.list.map((n) => n.id));
+    let any = false;
+    for (const n of notes) {
+      if (n.sim || n.pending || n.del || !n.sv || (n.sat || 0) >= began || n.t < since) continue;
+      const gone = !listed.has(n.id);
+      if (gone !== !!n.gone) { n.gone = gone; any = true; }
+    }
+    if (any) saveNotes();
+  }
+
+  // Another phone's note, deleted for everyone (1.19): at once, or not at all. Says how it went: 'ok'; 'gone', it
+  // was deleted already; 'net', no connection; 'old', the database doesn't have the function yet; 'refused'.
+  async function removeShared(id) {
+    const n = shared.list.find((x) => x.id === id);
+    if (!n) return 'gone';
+    try {
+      const was = await (await rpc('remove_note', { note_id: id, device_key: device, phone_name: phone || null }, QUICK)).json();
+      removed.set(id, n);
+      decided.set(id, { at: now(), note: null });
+      forgetShared(id); emit();
+      return was === true ? 'ok' : 'gone';
+    } catch (e) {
+      console.warn('STS NAV: not deleted', id, (e && e.message) || e);
+      return e && e.net ? 'net' : noFunction(e) ? 'old' : 'refused';
+    }
+  }
+  const removed = new Map();                             // the notes deleted that way, for the undo
+  async function restoreShared(id) {
+    const n = removed.get(id);
+    if (!n) return false;
+    try { if (await (await rpc('restore_note', { note_id: id, device_key: device }, QUICK)).json() !== true) return false; }
+    catch (e) { console.warn('STS NAV: not brought back', id, (e && e.message) || e); return false; }
+    removed.delete(id);
+    decided.set(id, { at: now(), note: n });
+    shared = { ...shared, list: [...shared.list.filter((x) => x.id !== id), n].sort((a, b) => b.t - a.t) };
+    storage.set(K.shared, shared);
+    emit();
+    return true;
   }
 
   // ---------------------------------------------------------------- every phone's coverage, read back (1.17)
@@ -450,7 +511,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   function wake() { pauseUntil = 0; backoff = 0; flush(); }
 
   function state() {
-    const live = notes.filter((n) => !n.sim && !n.pending && !n.del);
+    const live = notes.filter((n) => !n.sim && !n.pending && !n.del && !n.gone);
     return {
       configured, busy: status.busy, offline: status.offline, err: status.err, okAt: status.okAt, last,
       notes: live.filter((n) => n.sv < n.v).length, reports: reports.length,
@@ -461,20 +522,20 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   plan();
   return {
     configured,
-    get all() { return notes.filter((n) => !n.del); },
+    get all() { return notes.filter((n) => !n.del && !n.gone); },
     // every other phone's notes (and this phone's own that it no longer holds), as last read
     get others() { const mine = new Set(notes.map((n) => n.id)); return shared.list.filter((n) => !mine.has(n.id)); },
     sharedById: (id) => (find(id) ? null : shared.list.find((n) => n.id === id) || null),
     sharedState: () => ({ at: shared.at, busy: sharedStatus.busy, err: sharedStatus.err, count: shared.list.length }),
-    fetchShared,
+    fetchShared, removeShared, restoreShared,
     // coverage (1.17): this phone's drives, and every other phone's as last read
     get coverMine() { return cover; },
     get coverOthers() { const mine = new Set(cover.map((c) => c.id)); return coverShared.list.filter((c) => !mine.has(c.id)); },
     coverState: () => ({ at: coverShared.at, busy: coverStatus.busy, err: coverStatus.err, missing: coverStatus.missing,
       version: coverVersion, waiting: cover.filter((c) => c.sv < c.v).length }),
     putCoverage, fetchCoverage,
-    forRoute: (rh) => notes.filter((n) => !n.del && n.rh === rh),
-    byId: (id) => { const n = find(id); return n && !n.del ? n : null; },
+    forRoute: (rh) => notes.filter((n) => !n.del && !n.gone && n.rh === rh),
+    byId: (id) => { const n = find(id); return n && !n.del && !n.gone ? n : null; },
     isSent: (id) => { const n = find(id); return !!n && n.sv >= n.v; },
     clip: (id) => files.get('clip:' + id).catch(() => null),
     add, update, finish, remove, restore, dropPractice, addReport,

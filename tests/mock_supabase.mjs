@@ -1,10 +1,11 @@
 // A stand-in for the team's Supabase project, for checking how the app sends driver notes without touching the
-// real one. It answers the six functions and the two buckets the way supabase/migrations/ sets them up:
+// real one. It answers the eight functions and the two buckets the way supabase/migrations/ sets them up:
 // the same checks on every field, uploads only under the allowed names and types, no replacing a file
 // (a second upload is refused as a duplicate), a note or report changed only by the phone that sent it, every
 // phone's notes readable through list_notes, and the voice clips playable from their public address. The
-// coverage (1.17): save_coverage and list_coverage; startMock({ missing: [...] }) plays a database whose
-// newer migrations haven't run (those functions are not found).
+// coverage (1.17): save_coverage and list_coverage. Deleting any phone's note, and its undo (1.19): remove_note
+// and restore_note. startMock({ missing: [...] }) plays a database whose newer migrations haven't run (those
+// functions are not found).
 //
 //   node tests/mock_supabase.mjs [appPort] [apiPort]
 // serves the app on http://localhost:<appPort> (default 8765) with js/config.js pointing at the stand-in on
@@ -77,7 +78,20 @@ export function startMock({ port = 0, key = MOCK_KEY, duplicateStatus = 400, mis
     },
     delete_note({ note_id, device_key }) {
       const h = hashOf(device_key), n = state.notes.get(note_id);
-      if (n && n.device_hash === h && !n.deleted_at) n.deleted_at = new Date().toISOString();
+      if (n && n.device_hash === h && !n.deleted_at) Object.assign(n, { deleted_at: new Date().toISOString(), deleted_by: h, deleted_phone: n.phone ?? null });
+    },
+    // any phone's note (1.19); the phone that deleted it can bring it back within the hour
+    remove_note({ note_id, device_key, phone_name = null }) {
+      const h = hashOf(device_key), n = state.notes.get(note_id);
+      if (!n || n.deleted_at) return false;
+      Object.assign(n, { deleted_at: new Date().toISOString(), deleted_by: h, deleted_phone: String(phone_name ?? '').trim().slice(0, 60) || null });
+      return true;
+    },
+    restore_note({ note_id, device_key }) {
+      const h = hashOf(device_key), n = state.notes.get(note_id);
+      if (!n || !n.deleted_at || n.deleted_by !== h || Date.now() - Date.parse(n.deleted_at) >= 3600000) return false;
+      Object.assign(n, { deleted_at: null, deleted_by: null, deleted_phone: null });
+      return true;
     },
     save_day_report({ report: r, device_key }) {
       const h = hashOf(device_key);

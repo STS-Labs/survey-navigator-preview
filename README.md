@@ -40,7 +40,8 @@ column of round buttons: menu, sound and pause (while paused it turns violet wit
 continue). **Skip** (⏭) sits on its own in the bottom-left corner (bottom right when the phone is
 sideways), away from the other buttons so that it is not tapped by accident; a message on the screen
 pushes it up. It skips the next turn when the street is closed: the stretch goes on the missed list, the
-voice says so and the message offers the way back. Skip works whenever the app is leading the car
+voice says so and the message offers the way back. If the route passes there again later, or a sweep or another
+route has driven it already, it does not go on the list and the message says that instead (1.19). Skip works whenever the app is leading the car
 somewhere (the route, the way back to it, the way to the start or to where the drive stopped); it is grey
 while waiting for GPS, while paused and on the last stretch. At the bottom a slim line with the time
 left (green), km left and the time the day ends (violet), a GPS dot (green good, amber rough, red poor,
@@ -51,14 +52,16 @@ waiting for GPS or paused.
 
 On the map: **blue to violet** = the next 320 m, dimmer violet = the road after that, white arrow = the next
 turn, **orange** = the way back after a missed turn (**blue** on the way to the start or to where the drive
-stopped), **red dashes** = stretches missed so far. **Yellow blocks** = the parking lots (**cyan** where the lot has EV chargers): in Tbilisi
+stopped), **red dashes** = stretches missed so far (on a gap sweep: what is still to drive, on the right of the
+street, green once driven). **Yellow blocks** = the parking lots (**cyan** where the lot has EV chargers): in Tbilisi
 all 3,259 lots of the survey, in Batumi the 1,103 car parks 2GIS has mapped (a **yellow dot** where 2GIS has
 no outline, mostly an underground car park), always shown, drawn where they really are so the driver sees on which side of the street each lot is. The map can be moved and zoomed with the fingers at any
 time; the violet re-centre button (bottom right, shown only while the map is moved away) brings it back to
 the car, and it also comes back by itself after 20 seconds.
 
 Menu: pause navigation (a break: GPS off, nothing recorded; continue when ready), continue from where I am,
-go back one turn, the day's notes (below), the missed list, send missed stretches / the driven track as GPX,
+go back one turn, the day's notes (below), the missed list, **გამოტოვებულების გავლა** (sweep the gaps, below),
+send missed stretches / the driven track as GPX,
 the whole day on the map, practice drive (simulation), finish the day and send the report, stop. The menu
 closes with a tap above it, its Close button, or by pulling it down (a short pull springs back).
 
@@ -89,8 +92,12 @@ that every car sees every note:
 - **რუკა** (the map; until 1.17 the notes map) is the violet card on the start screen. It opens the map
   without a route, with every note on it (below), the parking lots and the coverage (next section). A tap
   on a pin opens the note to read and listen to: its type, the phone that made it, when, the route, km and
-  street. Notes are changed or deleted only while driving their route, on the phone that made them. The
-  arrow goes back.
+  street. Notes are changed only while driving their route, on the phone that made them. The arrow goes back.
+- **Deleting a note on the map** (1.19): a note put by accident, or not needed any more. Tap its pin, then
+  **წაშლა**; **აღდგენა** (undo) is offered for 15 seconds. Any phone can delete any note. Another phone's goes
+  from everyone's map at once, so that needs the internet. Nothing is lost: the database keeps a deleted note,
+  with the phone that deleted it, and the office can bring it back (`supabase/README.md`). Other phones' notes
+  can be deleted once the database has its 1.19 update; until then the card says so.
 - The notes on the map are those of the last 7, 30 (the first choice) or 90 days (chosen in the layers card),
   this phone's in pink, other phones' in a lighter pink, those the office marked done fainter.
 - While driving, other phones' notes along the route (from the last 30 days) are lighter pins, and come up
@@ -99,8 +106,8 @@ that every car sees every note:
   map. Without a connection the last copy is shown; the voice of a note not heard before then needs the
   internet.
 - Decided on 8 Dec 2026: anyone with the app can see the notes. The app and its key are public, so anyone
-  who finds the app can read the notes and play their voice; the database still gives out nothing else
-  (`supabase/README.md`).
+  who finds the app can read the notes and play their voice, and since 1.19 mark them deleted (never remove
+  them for good); the database still gives out nothing else (`supabase/README.md`).
 
 The map (1.17). Everything on one map, each a layer:
 
@@ -109,8 +116,10 @@ The map (1.17). Everything on one map, each a layer:
   anywhere on a row switches it on or off; the choice is kept on the phone. While driving, the lots are
   always shown and the coverage never, whatever the map screen's choice.
 - **Coverage.** Green: the stretches of a route a phone has driven; dashed red: the stretches a drive passed
-  by without driving them. Every phone's drives together, so where one drive missed a stretch that another
-  drove, it is green. Each phone sends its coverage about every 2 minutes while driving and when the drive
+  by and no drive has driven since. Every phone's drives together. Since 1.19 each drive lies on its own side
+  of the street, the right-hand kerb, the one the camera sees: a street driven both ways is green on both
+  sides, and one driven only the other way stays red. A drive of less than 100 m (the app tried at a desk)
+  leaves no red. Each phone sends its coverage about every 2 minutes while driving and when the drive
   stops (practice drives never). Only lines of the planned route are sent, never the GPS track, so the way to
   the start or home is never in it. Days driven before 1.17 are worked out once from the phone's saved
   progress. Without the database (or before its coverage part is set up, `supabase/README.md`) a phone
@@ -131,7 +140,38 @@ when the route is driven to the end.
 Where they go is set in `js/config.js`: the Supabase project's address and its publishable key, now those of
 the project **sts-nav**. Both are public by design (the key can send, and read back the notes, nothing more).
 Without them, notes stay on the phone and the menu says so. Each phone makes up its own secret key on first use, so that
-only that phone can change or delete what it sent; drivers don't sign in.
+only that phone can change what it sent; drivers don't sign in.
+
+## The gap sweep (1.19)
+
+**გამოტოვებულების გავლა** turns the missed stretches into one short drive, with the turns and the voice of any
+day's route. It is offered in three places:
+
+- **In the driving menu**, under the missed list (at the top of the menu once the day is driven): this day's
+  gaps. The drive ends where the day goes on, if it isn't over.
+- **On the start screen**: a tap on the day's red line (**გამოტოვებული მონაკვეთები: …**) opens the map with
+  the same plan on it.
+- **On the map**, the button at the bottom: every gap on the screen, every phone's drives together. Zoom out
+  for a whole district (at most 150 gaps at once).
+
+The plan comes first: how many stretches and metres, how long the drive is, about how much time it takes, and how
+far away it starts. **დაწყება** starts it. The dashed red lies on the right of the street and turns green behind
+the car; the red chip under the turn card says how many gaps are left and how far the next one is. Between two
+gaps only the next gap matters: taking another street there, or skipping a turn, leaves nothing out. A gap that
+is skipped stays on the list. Once the last one is driven, the sweep is over and its report goes out. The menu
+and the start screen then lead back to the day (**დაბრუნება: …**), which goes on where it stopped.
+
+What counts as a gap:
+
+- at least 25 m of a route that a drive passed by, and that no drive has driven since **in the same
+  direction**: driven the other way, the camera saw the other kerb;
+- on a day's own list, not what the rest of the day passes again, and not what a sweep or another route has
+  driven. Other drives of the same day don't count there: a day driven again is wanted whole. The map counts
+  every drive, and knows nothing of what the day will still do;
+- the app knows where the car drove, not what the camera recorded: a street driven with the camera off is
+  green.
+
+A sweep started on a practice drive is practice too: nothing of it is kept or sent.
 
 ## How it works
 
@@ -143,6 +183,7 @@ only that phone can change or delete what it sent; drivers don't sign in.
 | Where am I | each GPS fix is matched only to the part of the route the car could have reached since the last fix, so a later pass of the same street never wins | `Navigator.update` |
 | Missed a turn | legal way back (one-way streets, OSM turn bans, closed gates and bollards where the street data lists them, U-turns discouraged) to the junction where the car left | `findWayBack` |
 | Coverage | the route is kept in 10 m pieces, ticked off from the car's own GPS track; anything behind the car not ticked is on the missed list | `Navigator.coverage` |
+| Gap sweep | each gap's streets are found again on the street network, put in order (the shortest order there is up to 11 gaps, close to it beyond) and joined by the shortest legal ways; the result is a GPX like any day's, with a note of which parts have to be driven | `js/sweep.js` |
 | Coverage for the map | the ticked pieces joined into stretches, as lines of the route kept within 2 m and packed in 1e-5 degree steps (a whole day: 5-10 KB) | `drivenRanges`, `packLine` |
 
 Street data, one file per city: `data/tbilisi-net.json` (3.9 MB, 1.3 MB compressed) and
@@ -209,6 +250,7 @@ node tests/wayback_check.mjs day.gpx data/tbilisi-net.json    # a way back from 
 node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one drawing per instruction
 node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports, coverage
 node tests/cover_check.mjs [day.gpx] [net.json]              # coverage lines for the map: driven stretches, packed and back
+node tests/sweep_check.mjs                                    # the gap sweep: what is missing, the plan, and simulated drives of it
 node tests/lots_check.mjs [parkings_2gis.geojson]           # both cities' lot files; with 2GIS's file, Batumi corner by corner
 ```
 

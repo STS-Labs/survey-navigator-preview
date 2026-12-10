@@ -255,6 +255,91 @@ const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km:
   check(none.others.length === 0 && none.sharedState().at === 0, 'without the address and key, nothing is read');
 }
 
+// ---------------------------------------------------------------- deleting any phone's note on the map (1.19)
+{
+  const made = async (ph, extra = {}) => { const n = ph.box.add({ ...ROUTE, ...PLACE, ...extra }); await ph.box.finish(n.id, {}); await ph.box.flush(true); return n.id; };
+  const A = phone(), B = phone(), C = phone();
+  A.box.setPhone('მანქანა 1'); B.box.setPhone('მანქანა 2');
+  const id = await made(A), other = await made(A, { km: 40 });
+  tick(1000);
+  for (const x of [A, B, C]) await x.box.fetchShared();
+  check(B.box.others.some((n) => n.id === id) && C.box.others.some((n) => n.id === id), 'two other phones show the note');
+
+  check(await B.box.removeShared(id) === 'ok', 'one of them deletes it on its map');
+  const row = sent(id);
+  check(row.deleted_at && row.deleted_by && row.deleted_by !== row.device_hash && row.deleted_phone === 'მანქანა 2' && row.route === 'დღე 8',
+    'the database keeps it, marked deleted, and says which phone deleted it');
+  check(!B.box.others.some((n) => n.id === id) && B.box.others.some((n) => n.id === other), 'it goes from that phone at once; the other notes stay');
+  tick(1000); await B.box.fetchShared(); await C.box.fetchShared();
+  check(!B.box.others.some((n) => n.id === id) && !C.box.others.some((n) => n.id === id), 'and from every other phone with its next read');
+  check(A.box.byId(id), 'the phone that made it still shows it until it reads the notes again');
+  tick(1000); await A.box.fetchShared();
+  check(!A.box.byId(id) && !A.box.all.some((n) => n.id === id) && !A.box.forRoute('day8').some((n) => n.id === id) && A.box.byId(other),
+    'then it goes there too: from the map, the route and the menu (its other note stays)');
+  check(A.box.state().notes === 0, 'and nothing is left to send');
+  check(!phone({ storage: A.storage, files: A.files }).box.byId(id), 'also after the app is opened again');
+
+  check(await C.box.restoreShared(id) === false, 'only the phone that deleted it can undo it');
+  check(await B.box.restoreShared(id) === true && B.box.others.some((n) => n.id === id) && !sent(id).deleted_at, 'the undo brings it back, on the phone and in the database');
+  tick(1000); await A.box.fetchShared(); await C.box.fetchShared();
+  check(A.box.byId(id) && C.box.others.some((n) => n.id === id), 'and on the other phones with their next read, the one that made it included');
+  check(await B.box.restoreShared(id) === false, 'an undo works once');
+
+  // the office brings a note back by emptying deleted_at
+  await B.box.removeShared(id); tick(1000); await A.box.fetchShared();
+  const hidden = !A.box.byId(id);
+  sent(id).deleted_at = null; tick(1000); await A.box.fetchShared(); await B.box.fetchShared();
+  check(hidden && A.box.byId(id) && B.box.others.some((n) => n.id === id), 'a note the office brings back shows again everywhere');
+
+  // two phones delete the same note
+  await B.box.removeShared(id);
+  check(await C.box.removeShared(id) === 'gone' && !C.box.others.some((n) => n.id === id), 'deleted on two phones: the second hears it was gone already');
+
+  // a read that was under way while the note was deleted (or brought back) doesn't turn that around
+  let hold = null;
+  const slow = createNotes({ url: api.url, key: api.key, storage: memStorage(), files: memFiles(), online: () => true, now: () => clock, later: () => 0, cancel: () => {},
+    fetch: async (u, o) => { const r = await fetch(u, o); if (hold && String(u).includes('list_notes')) { const body = await r.text(); await hold; return new Response(body, { status: r.status }); } return r; } });
+  await slow.fetchShared();
+  let go; hold = new Promise((r) => { go = r; });
+  tick(1000); const reading = slow.fetchShared();
+  await new Promise((r) => setTimeout(r, 60));                            // the database has answered; the answer is on its way
+  tick(500); const took = await slow.removeShared(other);
+  tick(500); go(); await reading; hold = null;
+  check(took === 'ok' && !slow.others.some((n) => n.id === other), 'a read already under way does not bring a deleted note back');
+  hold = new Promise((r) => { go = r; });
+  tick(1000); const reading2 = slow.fetchShared();
+  await new Promise((r) => setTimeout(r, 60));
+  tick(500); const undone = await slow.restoreShared(other);
+  tick(500); go(); await reading2; hold = null;
+  check(undone && slow.others.some((n) => n.id === other), 'nor does it take a note away that was just brought back');
+  tick(1000); await slow.fetchShared();
+  check(slow.others.some((n) => n.id === other), 'and the next read agrees');
+
+  // a note just made, while a read is under way, is not taken for a deleted one
+  let hold3 = null;
+  const own = { storage: memStorage(), files: memFiles() };
+  const busy = createNotes({ url: api.url, key: api.key, ...own, online: () => true, now: () => clock, later: () => 0, cancel: () => {},
+    fetch: async (u, o) => { const r = await fetch(u, o); if (hold3 && String(u).includes('list_notes')) { const body = await r.text(); await hold3; return new Response(body, { status: r.status }); } return r; } });
+  hold3 = new Promise((r) => { go = r; });
+  const reading3 = busy.fetchShared();
+  await new Promise((r) => setTimeout(r, 60));
+  tick(500); const fresh = await made({ box: busy }, { km: 41 });
+  tick(500); go(); await reading3; hold3 = null;
+  check(sent(fresh) && busy.byId(fresh), 'a note sent while a read was under way stays');
+
+  // no connection; a database without the new functions
+  api.state.fail = { mode: 'net', count: 1 };
+  check(await C.box.removeShared(other) === 'net' && C.box.others.some((n) => n.id === other) && !sent(other).deleted_at, 'without a connection the note stays, and the phone says so');
+  const old = await startMock({ missing: ['remove_note', 'restore_note'] });
+  const D = phone({ url: old.url, key: old.key }), E = phone({ url: old.url, key: old.key });
+  const n = D.box.add({ ...ROUTE, ...PLACE }); await D.box.finish(n.id, {}); await D.box.flush(true);
+  tick(1000); await D.box.fetchShared(); await E.box.fetchShared();
+  check(await E.box.removeShared(n.id) === 'old' && E.box.others.some((x) => x.id === n.id), 'a database that does not have the functions yet: the note stays, and the phone says why');
+  D.box.remove(n.id); tick(17000); await D.box.flush();
+  check(old.state.notes.get(n.id).deleted_at && !D.box.byId(n.id), 'a phone\'s own note can be deleted there all the same');
+  await old.close();
+}
+
 // ---------------------------------------------------------------- coverage (1.17)
 {
   const line = [4163000, 4162000, 120, 40, 95, -30, 200, 10];             // a packed line of the route

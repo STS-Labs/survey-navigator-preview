@@ -30,7 +30,7 @@ export function angleDiff(a, b) {
   return d;
 }
 
-function onSeg(px, py, x1, y1, x2, y2) {
+export function onSeg(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy;
   let t = L2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / L2 : 0;
   t = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -328,7 +328,7 @@ export class Network {
 
 /* ------------------------------------------------------------------ min-heap */
 
-class Heap {
+export class Heap {
   constructor() { this.k = []; this.v = []; }
   get size() { return this.k.length; }
   push(key, val) {
@@ -722,25 +722,29 @@ export function detectManeuvers(path, net, { arrive = true } = {}) {
 
 /* ------------------------------------------------------------------ the way back to the route */
 
+// What a turn (h1 -> h2) and a street cost on a way the app plans itself, in metres of driving
+const UTURN = { street: 600, deadEnd: 200 }, AVOID = { service: 1.6, minor: 4 };
+export function turnCost(net, h1, h2, uturn = UTURN) {
+  if (h2 === (h1 ^ 1)) return net.deg[net.head(h1)] <= 1 ? uturn.deadEnd : uturn.street;   // turning round: rather a block
+  const a = angleDiff(net.halfBearing(h1), net.halfBearing(h2)), m = Math.abs(a);
+  if (m < 30) return 0;
+  if (m > 120) return 60;
+  return a < 0 ? 25 : 10;
+}
+export const streetCost = (net, h, avoid = AVOID) => net.sLen[h >> 1] * (net.isMinor(h) ? avoid.minor : net.isService(h) ? avoid.service : 1);
+
 // Edge-based Dijkstra on legal moves: one-way streets, turn restrictions, closed barriers, U-turns discouraged.
 // `goals` maps route half-edges the car may finish on to an extra cost (re-driving or skipping a bit);
-// a single half-edge number is also accepted.
+// a single half-edge number is also accepted. Driving on along a goal is free, unless it says what it costs
+// (`len`): a sweep's goals can run for kilometres (1.19).
 // `starts` (optional) replaces the snapped car with given start half-edges: [{h, remain, x, y}].
-export function findWayBack(net, proj, car, heading, goals, maxCost = 8000, starts = null, uturn = { street: 600, deadEnd: 200 }, avoid = { service: 1.6, minor: 4 }) {
+export function findWayBack(net, proj, car, heading, goals, maxCost = 8000, starts = null, uturn = UTURN, avoid = AVOID) {
   if (typeof goals === 'number') goals = new Map([[goals, { extra: 0 }]]);
   const s0 = starts ? starts[0] : net.snapCar(car[0], car[1], heading);
   if (!s0) return null;
   const nH = net.segCount * 2;
   const dist = new Float64Array(nH).fill(Infinity), prev = new Int32Array(nH).fill(-1);
   const heap = new Heap();
-  const turnCost = (h1, h2) => {
-    if (h2 === (h1 ^ 1)) return net.deg[net.head(h1)] <= 1 ? uturn.deadEnd : uturn.street;   // turning round: rather a block
-    const a = angleDiff(net.halfBearing(h1), net.halfBearing(h2)), m = Math.abs(a);
-    if (m < 30) return 0;
-    if (m > 120) return 60;
-    return a < 0 ? 25 : 10;
-  };
-  const cost = (h) => net.sLen[h >> 1] * (net.isMinor(h) ? avoid.minor : net.isService(h) ? avoid.service : 1);
   for (const st of starts || [s0]) { if (st.remain < dist[st.h]) { dist[st.h] = st.remain; heap.push(st.remain, st.h); } }
   let found = -1, best = Infinity;
   while (heap.size) {
@@ -749,12 +753,12 @@ export function findWayBack(net, proj, car, heading, goals, maxCost = 8000, star
     if (c >= best || c > maxCost) break;
     const goal = goals.get(h);
     if (goal && c + goal.extra < best) { best = c + goal.extra; found = h; }
-    const v = net.head(h);
+    const v = net.head(h), past = goal && goal.len && prev[h] >= 0 ? goal.len : 0;
     for (let k = net.adjStart[v]; k < net.adjStart[v + 1]; k++) {
       const g = net.adj[k];
       if (!net.allowed(g) && !goals.has(g)) continue;
       if (net.banned(h, g) || net.gated(h, g)) continue;
-      const nc = c + turnCost(h, g) + (goals.has(g) ? 0 : cost(g));
+      const nc = c + past + turnCost(net, h, g, uturn) + (goals.has(g) ? 0 : streetCost(net, g, avoid));
       if (nc < dist[g]) { dist[g] = nc; prev[g] = h; heap.push(nc, g); }
     }
   }
@@ -823,6 +827,16 @@ export class Navigator {
     // What has really been driven: a flag per 10 m piece, set from the car's own GPS track
     this.pieces = Math.ceil(route.total / PIECE);
     this.cov = new Uint8Array(this.pieces);
+    // A gap sweep (1.19): only these stretches have to be driven, [[a, b, gap], ...] in metres along the route, in
+    // order; the rest is just the way from one to the next. null on a day's route: all of it counts.
+    this.need = route.need && route.need.length ? route.need : null;
+    this.needed = this.need ? new Uint8Array(this.pieces) : null;
+    if (this.need) for (const [a, b] of this.need) {
+      for (let k = Math.max(0, Math.floor(a / PIECE)); k < this.pieces && k * PIECE < b; k++) {
+        const mid = (k + 0.5) * PIECE;
+        if ((mid >= a && mid <= b) || b - a < PIECE) this.needed[k] = 1;
+      }
+    }
     this.maxProgress = 0; this.markFrom = null; this.startAlong = null;
     this.cells = new Map();
     const R = route, C = 25, Mg = 15;
@@ -866,7 +880,7 @@ export class Navigator {
     for (let k = 0; k < this.pieces; k++) {
       const a = k * PIECE, b = Math.min(total, a + PIECE);
       if (this.cov[k]) { driven += b - a; continue; }
-      if (b > lim || a < from) continue;
+      if (b > lim || a < from || (this.needed && !this.needed[k])) continue;
       const last = out[out.length - 1];
       if (last && a - last[1] <= PIECE) last[1] = b;
       else out.push([a, b]);
@@ -874,16 +888,68 @@ export class Navigator {
     return { driven, missed: out, missedMeters: out.reduce((t, [a, b]) => t + b - a, 0) };
   }
 
-  // The driven stretches, [[a, b], ...] in metres along the route: the ticked pieces, neighbours joined (1.17)
-  drivenRanges() {
+  // The driven stretches, [[a, b], ...] in metres along the route: the ticked pieces, neighbours joined (1.17).
+  // Or any others: which(k) says whether piece k belongs.
+  drivenRanges(which = (k) => this.cov[k]) {
     const out = [], total = this.r.total;
     for (let k = 0; k < this.pieces; k++) {
-      if (!this.cov[k]) continue;
+      if (!which(k)) continue;
       const a = k * PIECE, b = Math.min(total, a + PIECE), last = out[out.length - 1];
       if (last && a - last[1] < 0.01) last[1] = b;
       else out.push([a, b]);
     }
     return out;
+  }
+
+  // A sweep as it stands (1.19): what is still to drive of its gaps, { a, b, gap, left } in route order: from a gap's
+  // first undriven piece to its last, and the metres undriven between them. A last piece or two (10 m each) that the
+  // GPS didn't confirm, at a junction mostly, don't keep a gap open once more than half of it is driven.
+  openNeed() {
+    const sum = new Map(), list = [];
+    const parts = (this.need || []).map(([a, b, gap]) => {
+      const q = { a, b, gap, all: 0, left: 0, first: -1, last: -1 };
+      for (let k = Math.max(0, Math.floor(a / PIECE)); k < this.pieces && k * PIECE < b; k++) {
+        if (!this.needed[k]) continue;
+        q.all += PIECE;
+        if (!this.cov[k]) { q.left += PIECE; q.last = k; if (q.first < 0) q.first = k; }
+      }
+      const s = sum.get(gap) || { all: 0, left: 0 };
+      sum.set(gap, { all: s.all + q.all, left: s.left + q.left });
+      return q;
+    });
+    for (const { a, b, gap, left, first, last } of parts) {
+      const s = sum.get(gap);
+      if (!left || s.left <= PIECE || (s.left <= 2 * PIECE && s.left < s.all / 2)) continue;
+      list.push({ a: Math.max(a, first * PIECE), b: Math.min(b, (last + 1) * PIECE), gap, left });
+    }
+    return { list, gaps: new Set(list.map((g) => g.gap)).size, metres: list.reduce((t, g) => t + g.left, 0) };
+  }
+
+  // The same as lines to draw: what is still to drive of a sweep, and what it has driven of its gaps
+  openRanges() {
+    if (!this.needed) return [];
+    const open = new Set();
+    for (const { a, b } of this.openNeed().list) for (let k = Math.max(0, Math.floor(a / PIECE)); k < this.pieces && k * PIECE < b; k++) if (this.needed[k] && !this.cov[k]) open.add(k);
+    return this.drivenRanges((k) => open.has(k));
+  }
+  sweptRanges() { return this.needed ? this.drivenRanges((k) => this.needed[k] && this.cov[k]) : []; }
+
+  // Metres between two places of the route that still had to be driven: all of them on a day's route
+  openBetween(a, b) {
+    if (!this.need) return b - a;
+    let left = 0;
+    for (let k = Math.max(0, Math.floor(a / PIECE)); k < this.pieces && k * PIECE < b; k++) if (this.needed[k] && !this.cov[k]) left += PIECE;
+    return left;
+  }
+
+  // Where along the route driving starts to matter again, from `a` on: `a` itself on a day's route and inside a
+  // sweep's gap that isn't driven yet, the next such gap on the way to it, the end once there are none left
+  mattersFrom(a) {
+    if (!this.need) return a;
+    for (let k = Math.max(0, Math.floor(a / PIECE)); k < this.pieces; k++) {
+      if (this.needed[k] && !this.cov[k]) return Math.max(a, k * PIECE);
+    }
+    return this.r.total;
   }
 
   start(along = 0) {
@@ -1073,20 +1139,23 @@ export class Navigator {
     if (this.mode === 'route' && this.along >= this.r.total - 10) {
       this.markRange(this.lastGood, this.r.total);
       this.mode = 'done'; this.events.push({ type: 'done' });
+    } else if (this.need && this.mattersFrom(0) >= this.r.total) {      // a sweep is over once its last gap is driven
+      this.mode = 'done'; this.back = null; this.events.push({ type: 'done' });
     }
     this.schedulePrompts(speed);
     return this.snapshot();
   }
 
   // Places the car may rejoin: the route within 150 m behind the last sure point (driving that again costs
-  // its length) or a little ahead of it (skipping street costs ten times its length)
+  // its length) or a little ahead of it (skipping street costs ten times its length). Between two gaps of a
+  // sweep nothing is skipped by coming back further on: anywhere up to the next gap will do.
   goalsFor(a) {
-    const R = this.r, goals = new Map();
-    for (let k = Math.max(0, indexAt(R, a - 150)); k < R.X.length - 1 && R.along[k] <= a + 30; k++) {
+    const R = this.r, goals = new Map(), to = this.mattersFrom(a);
+    for (let k = Math.max(0, indexAt(R, a - 150)); k < R.X.length - 1 && R.along[k] <= to + 30; k++) {
       if (R.node[k] < 0 || R.half[k] < 0 || R.along[k] < a - 150) continue;
-      const extra = R.along[k] <= a ? a - R.along[k] : (R.along[k] - a) * 10;
+      const extra = R.along[k] <= to ? to - R.along[k] : (R.along[k] - to) * 10;
       const old = goals.get(R.half[k]);
-      if (!old || extra < old.extra) goals.set(R.half[k], { extra, k });
+      if (!old || extra < old.extra) goals.set(R.half[k], { extra, k, len: this.need ? streetCost(this.net, R.half[k]) : 0 });
     }
     return goals;
   }
@@ -1146,7 +1215,7 @@ export class Navigator {
         // Came in where the car left, or through the junction we sent it to? If not, the piece of street
         // between where it left and this point was not driven
         if (b.passedT || reachedT) this.resume(Math.max(near.along, T - 60), 'rejoin');
-        else { this.addMissed(driven, near.along); this.resume(near.along, 'skip', Math.round(near.along - driven)); }
+        else this.skipTo(driven, near.along, near.along);
         return;
       }
     } else b.rejoinRun = 0;
@@ -1161,13 +1230,20 @@ export class Navigator {
       // of its turns (or along it for 500 m)
       if (run && run.n >= 4 && run.last - run.first >= 150 && run.offBack >= 3
           && (this.turnBetween(run.first + 5, run.last - 30) || run.last - run.first >= 500)) {
-        this.addMissed(driven, run.first);
-        this.resume(run.last, 'skip', Math.round(run.first - driven));
+        this.skipTo(driven, run.first, run.last);
         return;
       }
     } else this.skipRun = null;
     // 3) Lost the way back: plan it again from here
     if (!b.path || b.offPath >= 2 || (!onBack && fix.t - b.computedAt > 12000)) this.planBack(fix, heading);
+  }
+
+  // Carry on at `at`; the route from a to b was left out. Between a sweep's gaps that is no loss at all.
+  skipTo(a, b, at) {
+    const open = Math.round(this.openBetween(a, b));
+    if (this.need && !open) { this.resume(at, 'rejoin'); return; }
+    this.addMissed(a, b);
+    this.resume(at, 'skip', open);
   }
 
   resume(along, type, meters) {

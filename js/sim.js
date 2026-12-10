@@ -78,6 +78,12 @@ export class SimCar {
     return null;
   }
 
+  // Leave the route out up to here, and go on from there (the skip button on a practice drive, 1.19)
+  skipTo(along) {
+    this.mode = 'route'; this.along = along; this.missAt = null; this.wrong = null; this.afterWrong = null;
+    [this.x, this.y] = pointAt(this.nav.r, along); this.heading = this.nav.r.segB[indexAt(this.nav.r, along)];
+  }
+
   // Ignore the guidance: drive a legal path of our own to a point further along the route, then carry on
   detourTo(targetAlong) {
     const nav = this.nav, R = nav.r;

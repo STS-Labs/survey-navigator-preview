@@ -6,10 +6,11 @@ import { arrowSvg, UI, CAR_SVG, pinSvg, glyphSvg } from './icons.js';
 import { SURVEY_DAYS, PICKER_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
+import { openGaps, planSweep, MIN_GAP } from './sweep.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.18.0 (10 Dec 2026)';
+const APP_VERSION = '1.19.0 (10 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -33,7 +34,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
 };
-const K = { route: 'sn1.route', settings: 'sn1.settings', prog: (h) => 'sn1.prog.' + h, trace: (h) => 'sn1.trace.' + h, dayMeta: 'sn1.daymeta' };
+const K = { route: 'sn1.route', settings: 'sn1.settings', prog: (h) => 'sn1.prog.' + h, trace: (h) => 'sn1.trace.' + h, dayMeta: 'sn1.daymeta', back: 'sn1.back' };
 
 // Screens in Georgian only. The voice is a choice (since 1.5.4): the recorded Georgian clips ('ka', the
 // default) or the phone's own English voice ('en'). The older 'voice' setting of 1.3 is not used any more.
@@ -54,13 +55,13 @@ const notes = createNotes({
 /* ------------------------------------------------------------------ app state */
 
 let netCache = { url: null, promise: null };    // one city's street data in memory at a time
-let day = null;                 // { text, hash, name, proj, net, route }
+let day = null;                 // { text, hash, name, proj, net, route, sweep (a gap sweep's own facts, 1.19) }
 let nav = null;
 let map = null, mapLoaded = null, mapReady = false, carMarker = null, lots = null;
 let screen = 'home', follow = true, followTimer = null;
 let watchId = null, wakeLock = null, gpsBlocked = false;
 let sim = null, simTimer = null, simMult = 4, simClock = 0, simFed = -1, simBackup = null;
-let lastSnap = null, lastRawFix = null, lastFixReal = 0, cov = null, covAt = 0, saveAt = 0, traceAt = 0;
+let lastSnap = null, lastRawFix = null, lastFixReal = 0, covAt = 0, saveAt = 0, traceAt = 0;
 let trace = [], moving = { secs: 0, dist: 0, prev: null };
 let toastTimer = null, paused = false, easeUntil = 0;
 let dayPickerOpen = false;
@@ -95,14 +96,32 @@ function loadNetwork(city) {
   return netCache.promise;
 }
 
-async function openDay(text, persist = true, name = null) {
-  const netDoc = await loadNetwork(netFor(text));
-  const p = prepare(text, netDoc);
-  day = { text, hash: hashText(text), name: name || p.gpx.name || T.appName, proj: p.proj, net: p.net, route: p.route };
-  nav = null; trace = store.get(K.trace(day.hash), []) || [];
-  if (persist) store.set(K.route, { text, name: day.name, at: Date.now() });
-  warmOffline(day.route.bbox);
-  return day;
+// A route read and matched to the streets; nothing on the phone changes yet
+async function readDay(text, name = null, sweep = null) {
+  const p = prepare(text, await loadNetwork(netFor(text)));
+  if (sweep) p.route.need = sweep.need;                // a gap sweep: only its gaps have to be driven (1.19)
+  return { text, hash: hashText(text), name: name || p.gpx.name || T.appName, proj: p.proj, net: p.net, route: p.route, sweep };
+}
+// From now on it is the route in hand; persist: after a restart of the app too
+function setDay(d, persist) {
+  if (persist) dropOldSweep(d);
+  day = d;
+  $('toast').hidden = true;                            // a message about the other route, and its undo
+  nav = null; trace = store.get(K.trace(d.hash), []) || [];
+  lastSnap = null; lastRawFix = null; moving.prev = null;                  // those were in the other route's metres
+  if (persist) store.set(K.route, { text: d.text, name: d.name, at: Date.now(), ...(d.sweep ? { sweep: d.sweep } : {}) });
+  warmOffline(d.route.bbox);
+}
+async function openDay(text, persist = true, name = null, sweep = null) { setDay(await readDay(text, name, sweep), persist); return day; }
+
+// One sweep is kept at a time: when another route takes its place, its progress and its track go (its coverage
+// stays, as every drive's). With a day's route opened, so does the text of the day it was to go back to.
+function dropOldSweep(d) {
+  const old = store.get(K.route, null);
+  if (!d.sweep) store.del(K.back);
+  if (!old || !old.sweep || !old.text) return;
+  const h = hashText(old.text);
+  if (h !== d.hash) { store.del(K.prog(h)); store.del(K.trace(h)); }
 }
 
 function savedProgress() { return day ? store.get(K.prog(day.hash), null) : null; }
@@ -121,11 +140,8 @@ const errHtml = (msg) => (msg ? `<div class="errnote" role="alert"><b>!</b><span
 const loadingHtml = (text) => `<div class="wrap">${brandHtml()}<div class="loading" role="status"><span class="spinner"></span><span>${text}</span></div></div>`;
 
 function renderHome(msg = '') {
-  const fromMap = screen === 'map';
-  if (fromMap) { closePanel(); showLayers(false); }
+  if (screen === 'map') leaveMap();
   screen = 'home';
-  $('nm').hidden = true; document.body.classList.remove('nm-on');
-  if (fromMap) { renderPins(); applyLayers(); }     // no pins on the start screen; the lots back as when driving
   const h = $('home');
   h.hidden = false; $('navUi').hidden = true;
   if (!day) dayPickerOpen = true;                    // nothing loaded: the days are the first thing to see
@@ -134,30 +150,38 @@ function renderHome(msg = '') {
   if (!day) {
     h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${mapBtn()}${voiceRow()}${phoneRow()}${foot}</div>`;
   } else {
-    const r = day.route, prog = savedProgress();
+    const r = day.route, prog = savedProgress(), sw = day.sweep;
     const started = prog && prog.along > 20;
-    let progHtml = '';
-    if (started) {
-      const n = makeNav(), c = n.coverage();
+    let progHtml = '', over = false;
+    if (sw) {                                          // a gap sweep: what is left of it, and the way back to its day (1.19)
+      const left = makeNav().openNeed();
+      over = !left.gaps;
+      progHtml = `<div class="prog-missed${over ? ' done' : ''}">${T.sweepLeft(left.gaps, T.dist(left.metres))}</div>`;
+    } else if (started) {
+      const missed = missedOf(makeNav()), text = T.missedSummary(missed.length, T.dist(metresOf(missed)).replace(' ', '\u00a0'));
+      const go = day.net && longEnough(missed).length;                         // to the map, where they can be swept
       progHtml = `<div><div class="prog-line">${T.progress((prog.along / 1000).toFixed(1), (r.total / 1000).toFixed(1), Math.round(prog.along / r.total * 100))}</div>
-        <div class="prog-missed${c.missed.length ? '' : ' none'}">${T.missedSummary(c.missed.length, T.dist(c.missedMeters))}</div></div>`;
+        ${go ? `<button class="prog-missed go" id="hMissed">${text}${UI.chev}</button>` : `<div class="prog-missed${missed.length ? '' : ' none'}">${text}</div>`}</div>`;
     }
+    const back = sw && sw.back ? `<button class="btn${over ? ' primary' : ''}" id="hBack">${esc(T.sweepBack(sw.back.name))}</button>` : '';
     h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}
       <div class="daycard">
         <div><h2>${esc(day.name)}</h2>
-          <p class="meta">${T.stats((r.total / 1000).toFixed(1), r.maneuvers.length - 1)}</p>
-          <p class="meta small">${day.net ? T.matched((r.matched * 100).toFixed(1)) : `<span class="warn">${T.notMatched}</span>`}</p></div>
+          <p class="meta">${sw ? `${T.km((r.total / 1000).toFixed(1))} · ${T.gapsN(sw.gaps)}` : T.stats((r.total / 1000).toFixed(1), r.maneuvers.length - 1)}</p>
+          ${sw ? '' : `<p class="meta small">${day.net ? T.matched((r.matched * 100).toFixed(1)) : `<span class="warn">${T.notMatched}</span>`}</p>`}</div>
         <canvas class="mini-map" id="miniMap"></canvas>
         ${progHtml}${homeSendHtml()}
-        <button class="btn primary" id="hStart">${started ? T.continueNav : T.start}</button>
-        ${started ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}
+        ${over ? back : `<button class="btn primary" id="hStart">${started ? T.continueNav : T.start}</button>${back}`}
+        ${started && !over ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}
         <button class="btn" id="hChooseDay" aria-expanded="${dayPickerOpen}" aria-controls="dayChoices">${T.chooseDay}</button>
         <button class="btn quiet" id="hOpen">${T.openAnother}</button>
       </div>
       ${mapBtn()}${voiceRow()}${phoneRow()}${picker}${foot}</div>`;
     drawMiniMap($('miniMap'));
-    $('hStart').onclick = () => startNav({});
-    if (started) $('hRestart').onclick = () => { if (confirm(T.restartConfirm)) startNav({ restart: true }); };
+    if ($('hStart')) $('hStart').onclick = () => startNav({});
+    if ($('hBack')) $('hBack').onclick = () => leaveSweep();
+    if ($('hMissed')) $('hMissed').onclick = () => openMap(true);
+    if ($('hRestart')) $('hRestart').onclick = () => { if (confirm(T.restartConfirm)) startNav({ restart: true }); };
     $('hChooseDay').onclick = () => {
       dayPickerOpen = !dayPickerOpen;
       $('dayChoices').hidden = !dayPickerOpen;
@@ -276,6 +300,14 @@ function drawMiniMap(cv) {
     for (let j = 0; j < r.X.length && r.along[j] <= prog.along; j++) { const [x, y] = P(j); if (j) g.lineTo(x, y); else g.moveTo(x, y); }
     g.stroke();
   }
+  if (day.sweep) {
+    const n = makeNav(), at = (a) => { const [x, y] = pointAt(r, a); return [ox + (x - x0) * s, hgt - (oy + (y - y0) * s)]; };
+    for (const [ranges, col] of [[n.sweptRanges(), '#4ade80'], [n.openRanges(), '#f87171']]) {
+      g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
+      for (const [a, b] of ranges) { g.moveTo(...at(a)); for (let q = a + 10; q < b; q += 10) g.lineTo(...at(q)); g.lineTo(...at(b)); }
+      g.stroke();
+    }
+  }
   const dot = (j, col) => { const [x, y] = P(j); g.fillStyle = col; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.strokeStyle = '#10121b'; g.lineWidth = 2; g.stroke(); };
   dot(r.X.length - 1, '#f87171'); dot(0, '#4ade80');
 }
@@ -326,6 +358,7 @@ function ensureMap() {
   el.innerHTML = CAR_SVG;
   carMarker = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([lon, lat]).addTo(map);
   window.addEventListener('resize', applyPadding);
+  map.on('resize', () => { if (screen === 'map' && sweepPlan && sweepPlan.res) fitTo(sweepPlan.res.line, false); });   // turned round with a plan on it
   requestAnimationFrame(tick);
   return mapLoaded;
 }
@@ -413,7 +446,7 @@ function addRouteLayers() {
   }, 64), { pixelRatio: 2 });
   const empty = { type: 'FeatureCollection', features: [] };
   // line metrics: the next stretch is drawn blue at the car turning violet ahead
-  for (const id of ['all', 'missed', 'far', 'near', 'back', 'man', 'manhead']) map.addSource(id, { type: 'geojson', data: empty, lineMetrics: id === 'near' });
+  for (const id of ['all', 'missed', 'far', 'near', 'back', 'man', 'manhead', 'gaps', 'swept']) map.addSource(id, { type: 'geojson', data: empty, lineMetrics: id === 'near' });
   // Above the roads, below the street names (map styles order their layers differently)
   const layers = map.getStyle().layers;
   const firstLabel = (layers.find((l) => l.type === 'symbol' && l['source-layer'] === 'transportation_name')
@@ -441,27 +474,42 @@ function addRouteLayers() {
   chev('near-chev', 'near'); chev('far-chev', 'far'); chev('back-chev', 'back');
   addLotLayers(firstLabel);
   addCoverLayers(firstLabel);                          // over the lots: Batumi's lots line the kerbs
+  // While sweeping (1.19): the kerbs still to drive in dashed red on the right of the street, green once driven
+  const kerb = { 'line-offset': zw(2.8, 12) };
+  line('swept', 'swept', COVER.driven, zw(1.6, 5.5), { paint: kerb });
+  line('gaps', 'gaps', COVER.missed, zw(2.2, 7.5), { paint: { ...kerb, 'line-dasharray': [1.5, 0.9] }, layout: { 'line-cap': 'butt' } });
   line('man-case', 'man', '#0d0f17', zw(8, 22), { top: true });
   line('man', 'man', '#f2f3f7', zw(4, 13), { top: true });
   map.addLayer({ id: 'manhead', type: 'symbol', source: 'manhead', layout: { 'icon-image': 'head', 'icon-rotate': ['get', 'b'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.45, 18, 1] } });
 }
 
 // The coverage (1.17), on the map screen only: every phone's driven stretches of its routes in green with a dark
-// edge, and the stretches a drive passed by in dashed red, over the parking lots and under the street names.
-// Where one drive missed a stretch that another drove, the green covers the red.
-const COVER = { driven: '#4ade80', missed: '#f87171', edge: '#0d0f17' };
-const COVER_LAYERS = ['cov-missed', 'cov-case', 'cov-driven'], LOT_LAYERS = ['lots-case', 'lots-fill', 'lots-edge', 'lots-dot'];
+// edge, over the parking lots and under the street names. Since 1.19 each drive lies on its own side of the street,
+// the right-hand kerb, the one the camera sees: a street driven both ways has a line on both sides. In dashed red,
+// what is still missing: the stretches a drive passed by and no drive has driven since, the same way. The plan of
+// a sweep goes between the two, in violet.
+const COVER = { driven: '#4ade80', missed: '#f87171', edge: '#0d0f17', plan: '#8b7cf6' };
+const COVER_LAYERS = ['cov-case', 'cov-driven', 'cov-missed'], LOT_LAYERS = ['lots-case', 'lots-fill', 'lots-edge', 'lots-dot'];
 function addCoverLayers(before) {
   const empty = { type: 'FeatureCollection', features: [] };
-  for (const id of ['cov-driven', 'cov-missed']) map.addSource(id, { type: 'geojson', data: empty, tolerance: 0.3 });
+  for (const id of ['cov-driven', 'cov-missed', 'plan', 'planstart']) map.addSource(id, { type: 'geojson', data: empty, tolerance: 0.3 });
   const zw = (a, b) => ['interpolate', ['exponential', 1.6], ['zoom'], 11, a, 18, b];
-  map.addLayer({ id: 'cov-missed', type: 'line', source: 'cov-missed', layout: { visibility: 'none', 'line-join': 'round' },
-    paint: { 'line-color': COVER.missed, 'line-width': zw(1.4, 6), 'line-dasharray': [1.4, 1.1], 'line-opacity': 0.9 } }, before);
-  const round = { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' };
+  const round = { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' }, side = { 'line-offset': zw(0.7, 8) };
   map.addLayer({ id: 'cov-case', type: 'line', source: 'cov-driven', layout: round,
-    paint: { 'line-color': COVER.edge, 'line-width': zw(3.6, 12), 'line-opacity': 0.85 } }, before);
+    paint: { 'line-color': COVER.edge, 'line-width': zw(3.4, 11), 'line-opacity': 0.85, ...side } }, before);
   map.addLayer({ id: 'cov-driven', type: 'line', source: 'cov-driven', layout: round,
-    paint: { 'line-color': COVER.driven, 'line-width': zw(2.2, 8) } }, before);
+    paint: { 'line-color': COVER.driven, 'line-width': zw(2, 7), ...side } }, before);
+  map.addLayer({ id: 'plan-case', type: 'line', source: 'plan', layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': COVER.edge, 'line-width': zw(4.6, 15) } }, before);
+  map.addLayer({ id: 'plan', type: 'line', source: 'plan', layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': COVER.plan, 'line-width': zw(2.8, 10) } }, before);
+  map.addLayer({ id: 'plan-chev', type: 'symbol', source: 'plan', minzoom: 13,
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': 70, 'icon-image': 'chev', 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 18, 1], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-keep-upright': false },
+    paint: { 'icon-opacity': 0.85 } }, before);
+  map.addLayer({ id: 'cov-missed', type: 'line', source: 'cov-missed', layout: { visibility: 'none', 'line-join': 'round' },
+    paint: { 'line-color': COVER.missed, 'line-width': zw(1.8, 7.5), 'line-dasharray': [1.5, 0.9], ...side } }, before);
+  map.addLayer({ id: 'plan-start', type: 'circle', source: 'planstart',
+    paint: { 'circle-color': COVER.plan, 'circle-radius': 7, 'circle-stroke-color': '#f2f3f7', 'circle-stroke-width': 2.5 } }, before);
 }
 
 // What the map shows: on the map screen, the layers chosen there; while driving, the lots (always) and no coverage
@@ -649,19 +697,20 @@ function startNav({ restart = false, along = null }) {
   if (!sim) startGps();                             // GPS starts with the tap, not after the map
   loaded.then(() => {
     setFollow(true);
-    if (settings.showAll) showWholeDay();
+    showWholeDay();
     refreshCoverage(true);
     renderPins();
   });
 }
 
-function stopNav() {
+function stopNav() { stopDriving(); renderHome(); }
+// The drive in hand: saved, and everything of it switched off
+function stopDriving() {
   if (rec) finishNote(true);
   closePanel(); hideSoon();
   stopGps(); stopSim(false); saveProgress(); saveTrace(); putCoverage();
   hideGpsHelp(); setPaused(false);
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  renderHome();
 }
 
 /* ------------------------------------------------------------------ GPS */
@@ -773,7 +822,7 @@ function handleFix(fix) {
   for (const e of snap.events) onEvent(e);
   render(snap, fix, clamp(gap, 250, 1200));
   const now = Date.now();
-  if (now - covAt > 10000) refreshCoverage();
+  if (now - covAt > (nav.need ? 3000 : 10000)) refreshCoverage();          // a sweep's red turns green soon after the car has passed
   if (now - saveAt > 8000) saveProgress();
   if (now - traceAt > 60000) saveTrace();
   if (now - coverPutAt > 120000) putCoverage();
@@ -784,8 +833,9 @@ function onEvent(e) {
   if (e.type === 'off' || e.type === 'start' || e.type === 'resume') { speak(e); beep(1); }
   if (e.type === 'rejoin') { speak(e); toast(T.rejoined); refreshCoverage(true); }
   if (e.type === 'skip') {
-    speak(e);
-    toast(T.skipped(T.dist(e.meters)), T.goBack, () => { if (nav.undoSkip()) rerender(nav.snapshot()); });
+    const fate = skipFate();
+    speak(fate === 'listed' ? e : { type: 'rejoin' });
+    toast(T.skip[fate](T.dist(e.meters)), T.goBack, undoSkip);
     refreshCoverage(true);
   }
   if (e.type === 'done') { speak(e); refreshCoverage(true); saveProgress(); putCoverage(); dayReport('arrived'); setTimeout(openMenu, 1500); }
@@ -797,7 +847,8 @@ function kindText(m) {
   return T.kind[m.kind] || T.kind.straight;
 }
 function streetText(m) {
-  return settings.lang === 'ka' ? (m.name || m.ref || m.en) : (m.en || m.name || m.ref);
+  const name = settings.lang === 'ka' ? (m.name || m.ref || m.en) : (m.en || m.name || m.ref);
+  return name && name.replace(/\u00a0/g, ' ');         // some names on the street map can't wrap, and were cut off
 }
 
 // The instruction card: tone, a small tag, arrow, distance, what to do (small) and the street (large)
@@ -812,14 +863,14 @@ function setCard({ tone = 'violet', tag = '', icon = '', dist = '', instr = '', 
 
 function renderWaiting(msg) {
   setCard({ tone: 'grey', icon: UI.gps, instr: day ? day.name : '', street: msg });
-  $('thenChip').hidden = true; $('btnSkip').disabled = true;
+  $('thenChip').hidden = $('gapChip').hidden = true; $('btnSkip').disabled = true;
 }
 
 // Time left, km left and the time the day ends, from the driving speed so far
+const driveSpeed = () => Math.max(2, moving.secs > 120 ? moving.dist / moving.secs : 6);
 function renderStatus(along) {
   const rest = Math.max(0, day.route.total - along);
-  const avg = moving.secs > 120 ? moving.dist / moving.secs : 6;
-  const mins = Math.round(rest / Math.max(2, avg) / 60);
+  const mins = Math.round(rest / driveSpeed() / 60);
   $('stTime').textContent = T.timeLeft(Math.floor(mins / 60), mins % 60);
   $('stKm').textContent = T.km((rest / 1000).toFixed(1));
   const end = new Date(Date.now() + mins * 60000);
@@ -835,7 +886,7 @@ function render(snap, fix, dur) {
   // The instruction card
   let card = { tone: 'violet' };
   if (snap.mode === 'done') {
-    card = { icon: arrowSvg('arrive'), instr: day.name, street: T.done };
+    card = { icon: arrowSvg('arrive'), instr: day.name, street: nav.need && !nav.openNeed().gaps ? T.sweepOver : T.done };
   } else if (snap.mode === 'back') {
     const why = snap.back.why;
     card = { tone: why === 'off' ? 'orange' : 'blue', tag: why === 'off' ? T.tagOff : why === 'start' ? T.tagStart : why === 'next' ? T.tagNext : T.tagResume };
@@ -860,6 +911,7 @@ function render(snap, fix, dur) {
   $('thenChip').hidden = !showThen;
   if (showThen) { $('thenLabel').textContent = T.then; $('thenIcon').innerHTML = arrowSvg(th.m.kind, th.m.a, th.m.exit); }
   $('btnSkip').disabled = !canSkip(snap);
+  renderGapChip(snap);
 
   // Route on the map: only what is ahead
   if (mapReady) {
@@ -912,20 +964,21 @@ function render(snap, fix, dur) {
 function refreshCoverage(now = false) {
   if (!nav) return;
   covAt = Date.now();
-  cov = nav.coverage();
-  const R = day.route, P = day.proj;
+  const R = day.route, P = day.proj, missed = missedNow(), sweep = !!nav.need;
   if (mapReady) {
-    const lines = cov.missed.map(([a, b]) => slice(R, P, a, b)).filter((l) => l.length > 1);
-    map.getSource('missed').setData({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: lines }, properties: {} });
+    const draw = (id, ranges) => map.getSource(id).setData({ type: 'Feature', properties: {},
+      geometry: { type: 'MultiLineString', coordinates: ranges.map(([a, b]) => slice(R, P, a, b)).filter((l) => l.length > 1) } });
+    draw('missed', sweep ? [] : missed); draw('gaps', sweep ? missed : []); draw('swept', nav.sweptRanges());
   }
-  $('barMissed').innerHTML = cov.missed.map(([a, b]) => `<i style="left:${(a / R.total * 100).toFixed(2)}%;width:${((b - a) / R.total * 100).toFixed(2)}%"></i>`).join('');
+  $('barMissed').innerHTML = missed.map(([a, b]) => `<i style="left:${(a / R.total * 100).toFixed(2)}%;width:${((b - a) / R.total * 100).toFixed(2)}%"></i>`).join('');
   if (now && lastSnap) rerender(lastSnap);
 }
 
 function showWholeDay() {
   if (!mapReady) return;
-  map.setLayoutProperty('all', 'visibility', settings.showAll ? 'visible' : 'none');
-  if (settings.showAll) map.getSource('all').setData(lineData(slice(day.route, day.proj, 0, day.route.total)));
+  const on = settings.showAll || !!day.sweep;          // a sweep is short: where it goes is always drawn
+  map.setLayoutProperty('all', 'visibility', on ? 'visible' : 'none');
+  if (on) map.getSource('all').setData(lineData(slice(day.route, day.proj, 0, day.route.total)));
 }
 
 /* ------------------------------------------------------------------ buttons while driving */
@@ -943,16 +996,19 @@ function renderMute() {
 }
 $('btnMute').onclick = () => { settings.muted = !settings.muted; saveSettings(); renderMute(); if (!settings.muted) { unlockSound(); beep(1); } };
 $('btnMenu').onclick = () => openMenu();
+$('gapChip').onclick = () => openMenu();               // a sweep's gaps: what is left, planning again, back to the day
 renderMute();
 
+// A short message at the bottom of the driving screen, or of the map screen (1.19)
 function toast(text, btnText, onBtn) {
-  $('toastText').textContent = text;
-  const b = $('toastBtn');
+  const el = $(screen === 'map' ? 'nmToast' : 'toast'), b = el.querySelector('button');
+  $('toast').hidden = $('nmToast').hidden = true;
+  el.querySelector('span').textContent = text.replace(/(\d) (?=(?:მ|კმ|m|km)(?:[\s:.,]|$))/g, '$1\u00a0');      // "330 მ" stays on one line
   b.hidden = !btnText;
-  if (btnText) { b.textContent = btnText; b.onclick = () => { $('toast').hidden = true; onBtn(); }; }
-  $('toast').hidden = false;
+  if (btnText) { b.textContent = btnText; b.onclick = () => { el.hidden = true; onBtn(); }; }
+  el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, btnText ? 15000 : 4000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, btnText ? 15000 : 4000);
 }
 
 // Skip the next turn (a closed street): the round button bottom left (bottom right sideways), away from
@@ -969,11 +1025,27 @@ $('btnSkip').onclick = () => {
   if (!nav || paused || screen !== 'nav' || !canSkip(lastSnap)) return;
   const from = nav.along, before = nav.skips.length, to = nav.jump(1);
   $('btnSkip').disabled = true;           // the next GPS reading brings the new instruction (and the button back)
-  speak({ type: 'skip', meters: Math.round(to - from) });
-  if (nav.skips.length > before) toast(T.skipped(T.dist(to - from)), T.goBack, () => { if (nav.undoSkip()) rerender(nav.snapshot()); refreshCoverage(); });
-  else toast(T.skipped(T.dist(to - from)));
+  if (sim) sim.skipTo(to);                // the practice car leaves it out too, or it would drive the skipped street
+  // Between a sweep's gaps nothing goes on the missed list: only the way to the next one changes
+  if (nav.need && !nav.openBetween(from, to)) { nav.skips.length = before; toast(T.sweepPassed(T.dist(to - from))); refreshCoverage(); return; }
+  if (nav.skips.length > before) {
+    const fate = skipFate();
+    if (fate === 'listed') speak({ type: 'skip', meters: Math.round(to - from) });
+    toast(T.skip[fate](T.dist(to - from)), T.goBack, undoSkip);
+  } else toast(T.skip.passed(T.dist(to - from)));      // a few metres
   refreshCoverage();
 };
+function undoSkip() {
+  if (!nav || !nav.undoSkip()) return;
+  if (sim) sim.mode = 'follow';
+  rerender(nav.snapshot()); refreshCoverage();
+}
+// What became of the stretch just skipped: on the missed list; or not, when the route passes it again later or it
+// has been driven already (1.19)
+function skipFate() {
+  const [a, b] = nav.skips[nav.skips.length - 1] || [0, 0], has = (list) => list.some(([p, q]) => q > a + 1 && p < b - 1);
+  return b <= a || nav.need || has(missedNow()) ? 'listed' : has(undriven(nav)) ? 'again' : 'driven';
+}
 
 /* ------------------------------------------------------------------ pause (a break: no GPS, no guidance) */
 
@@ -999,7 +1071,7 @@ function pauseNav() {
   speak({ type: 'paused' });
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   setCard({ tone: 'grey', tag: T.tagPaused, icon: UI.pause, instr: day.name, street: T.pausedTitle });
-  $('thenChip').hidden = true; $('btnSkip').disabled = true;
+  $('thenChip').hidden = $('gapChip').hidden = true; $('btnSkip').disabled = true;
   $('pcText').textContent = T.pausedText; $('pcResume').textContent = T.resumeNav;
   setLine('man', []); setHead(null);
   renderGpsChip();
@@ -1040,6 +1112,7 @@ function showSheet() {
 }
 function closeMenu() {
   const sh = $('sheet');
+  dropSheetPlan();
   if (sh.hidden) return;
   sheetMotion('translateY(100%)', '0', 200);
   clearTimeout(sheetTimer);
@@ -1081,24 +1154,30 @@ $('sheetBack').onclick = () => closeMenu();
 function openMenu() {
   if (!nav) return;
   if (rec) finishNote(true);                          // a recording is kept as it is
-  const c = nav.coverage();
-  cov = c;
+  dropSheetPlan();
+  const missed = missedItems(), gaps = dayGaps(), over = nav.mode === 'done', back = day.sweep && day.sweep.back;
+  // The gap sweep (1.19): first in the menu once the route is done, under the missed list before that
+  const sweepItem = gaps.length ? `<button class="item${over && !back ? ' accent' : ''}" id="mSweep">${UI.sweep}<span>${T.sweep}<small>${T.gapsN(gaps.length)} · ${T.dist(gaps.reduce((t, g) => t + g.m, 0))}</small></span></button>` : '';
+  const backItem = back ? `<button class="item${over ? ' accent' : ''}" id="mBackDay">${UI.back}<span>${esc(T.sweepBack(back.name))}</span></button>` : '';
   const mine = routeNotes().filter((n) => !n.pending).reverse(), st = notes.state(), rep = reportLine();
   const sh = $('sheet');
   sh.innerHTML = `<div class="grab-zone"><div class="grab"></div></div>
+    ${over ? backItem + sweepItem : ''}
     ${paused ? `<button class="item accent" id="mResume">${UI.play}<span>${T.resumeNav}</span></button>` : `<button class="item accent" id="mPause">${UI.pause}<span>${T.pauseNav}</span></button>`}
     <button class="item" id="mHere">${UI.gps}<span>${T.fromHere}</span></button>
     <button class="item" id="mBack">${T.backTurn}</button>
+    ${over ? '' : backItem}
     <h3>${T.notes} (${mine.length})</h3>
     ${mine.length ? `<ul class="nlist">${mine.slice(0, 40).map((n) => `<li><button class="nitem" data-note="${esc(n.id)}"><span class="num">${n.n}</span><span class="nt"><span class="n1">${esc(noteTitle(n))}</span><span class="n2">${esc(noteWhen(n))}${n.street ? ' · ' + esc(n.street) : ''}</span></span>${n.clip ? `<span class="nv">${UI.mic}${mmss(n.clip.dur)}</span>` : ''}</button></li>`).join('')}</ul>` : `<div class="note">${T.notesNone}</div>`}
     ${sendLineHtml()}
     ${mine.length || nearOthers().length ? `<button class="item" id="mAllNotes">${T.allNotes}</button>` : ''}
     ${st.configured && st.notes + st.reports ? `<button class="item" id="mSendNow">${T.sendNow}</button>` : ''}
     <h3>${T.missedTitle}</h3>
-    ${c.missed.length ? `<ul class="missed-list">${c.missed.map(([a, b], i) => `<li><b>${i + 1}.</b> ${T.missedAt((a / 1000).toFixed(2), T.dist(b - a))}</li>`).join('')}</ul>` : `<div class="note">${T.missedNone}</div>`}
-    <button class="item" id="mShareMissed" ${c.missed.length ? '' : 'disabled'}>${T.shareMissed}</button>
+    ${missed.length ? `<ul class="missed-list">${missed.map((g, i) => `<li><b>${i + 1}.</b> ${T.missedAt((g.a / 1000).toFixed(2), T.dist(g.left))}</li>`).join('')}</ul>` : `<div class="note">${nav.need ? T.sweepDoneAll : T.missedNone}</div>`}
+    ${over ? '' : sweepItem}
+    <button class="item" id="mShareMissed" ${missed.length ? '' : 'disabled'}>${T.shareMissed}</button>
     <button class="item" id="mShareTrack">${T.shareTrack}</button>
-    <button class="item" id="mAll">${settings.showAll ? '✓ ' : ''}${T.showAll}</button>
+    ${day.sweep ? '' : `<button class="item" id="mAll">${settings.showAll ? '✓ ' : ''}${T.showAll}</button>`}
     ${voiceRow()}
     <button class="item" id="mSim">${sim ? T.stopSim : T.simulate}</button>
     ${sim ? '' : `${rep ? `<div class="note" data-report>${esc(rep)}</div>` : ''}<button class="item" id="mFinish">${T.finishDay}</button>`}
@@ -1108,10 +1187,20 @@ function openMenu() {
   if (paused) $('mResume').onclick = () => { closeMenu(); resumeNav(); };
   else $('mPause').onclick = () => { closeMenu(); pauseNav(); };
   $('mBack').onclick = () => { nav.jump(-1); closeMenu(); refreshCoverage(true); };
-  $('mHere').onclick = () => { const moved = nav.continueHere(); closeMenu(); if (moved != null && moved > 10) toast(T.jumped(T.dist(moved))); refreshCoverage(true); };
-  $('mShareMissed').onclick = () => shareGpx(missedGpx(c.missed), 'missed');
+  $('mHere').onclick = () => {
+    const from = nav.along, moved = nav.continueHere();
+    closeMenu();
+    if (moved != null && moved > 10) {
+      const fate = skipFate();
+      toast((nav.need && !nav.openBetween(from, from + moved) ? T.sweepPassed : fate === 'listed' ? T.jumped : T.skip[fate])(T.dist(moved)));
+    }
+    refreshCoverage(true);
+  };
+  if ($('mSweep')) $('mSweep').onclick = () => planDay('menu', nav);
+  if ($('mBackDay')) $('mBackDay').onclick = () => { closeMenu(); leaveSweep(true); };
+  $('mShareMissed').onclick = () => shareGpx(missedGpx(missedNow()), 'missed');
   $('mShareTrack').onclick = () => shareGpx(trackGpx(), 'driven');
-  $('mAll').onclick = () => { settings.showAll = !settings.showAll; saveSettings(); showWholeDay(); openMenu(); };
+  if ($('mAll')) $('mAll').onclick = () => { settings.showAll = !settings.showAll; saveSettings(); showWholeDay(); openMenu(); };
   bindVoiceRow(sh);
   $('mSim').onclick = () => { closeMenu(); if (paused) setPaused(false); if (sim) stopSim(true); else startSim(); };
   $('mEnd').onclick = () => { closeMenu(); stopNav(); };
@@ -1302,7 +1391,28 @@ function removeNote(id, undo = false) {
   notes.remove(id);
   removePin(id);
   if (panel && panel.id === id) closePanel();
-  if (undo) toast(T.noteDeleted, T.undo, () => { const n = notes.restore(id); if (n) addPin(n, true); });
+  if (undo) toast(T.noteDeleted, T.undo, () => { if (notes.restore(id)) renderPins(); });
+}
+
+// Another phone's note, deleted on the map (1.19): for everyone and at once, so it needs a connection. When that
+// doesn't work the note stays, and its card says why. Nothing is lost: the database keeps it, marked deleted, and
+// this phone can bring it straight back.
+async function removeShared(note) {
+  const b = $('npDel'), why = $('npWhy');
+  if (!b || b.disabled) return;
+  b.disabled = true; b.textContent = T.deleting; why.hidden = true;
+  const how = await notes.removeShared(note.id);
+  if (how === 'ok' || how === 'gone') {
+    if (panel && panel.id === note.id) closePanel();
+    renderPins();
+    if (how === 'gone') toast(T.delGone);
+    else toast(T.goneForAll, T.undo, async () => { toast(T.restoring); toast(await notes.restoreShared(note.id) ? T.backForAll : T.undoFail); renderPins(); });
+    return;
+  }
+  if (!panel || panel.id !== note.id) return;          // another card is open by now
+  b.disabled = false; b.textContent = T.del;
+  why.textContent = { net: T.delOffline, old: T.delNotReady }[how] || T.delFail; why.hidden = false;
+  glidePadding();
 }
 
 /* pins */
@@ -1449,8 +1559,9 @@ function panelHtml(mode, note) {
 }
 const voiceHtml = (note) => (note.clip
   ? `<div class="np-voice"><button class="play" id="npPlay" aria-label="${T.listen}">${UI.playSm}</button><div class="track"><i id="npTrack"></i></div><span>${mmss(note.clip.dur)}</span></div><p class="np-msg" id="npMsg" hidden></p>` : '');
-// A note to read and listen to: another phone's anywhere, and every note on the notes map. Who made it and
-// when, on which route and street.
+// A note to read and listen to: another phone's anywhere, and every note on the map screen. Who made it and
+// when, on which route and street. On the map screen any note can be deleted too (1.19); while driving, another
+// phone's can't.
 function readHtml(note) {
   const who = note.shared ? note.phone || T.otherPhone : notes.phone || T.thisPhone;
   const where = [note.route, note.km != null ? T.atKm(note.km.toFixed(2)) : '', note.street].filter(Boolean).join(' · ');
@@ -1459,7 +1570,8 @@ function readHtml(note) {
       <div class="np-title">${esc(noteTitle(note))}${note.done ? `<span class="np-done">${T.noteDone}</span>` : ''}</div>
       <div class="np-sub">${esc(who)} · ${esc(whenLine(note))}</div>${where ? `<div class="np-sub">${esc(where)}</div>` : ''}</div>
       <button class="np-x" id="npX" aria-label="${T.close}">${UI.close}</button></div>`
-    + voiceHtml(note) + text + `<div class="np-btns"><button class="btn" id="npOk">${T.close}</button></div>`;
+    + voiceHtml(note) + text + `<p class="np-msg" id="npWhy" hidden></p>
+    <div class="np-btns">${screen === 'map' ? `<button class="btn ghost" id="npDel">${T.del}</button>` : ''}<button class="btn" id="npOk">${T.close}</button></div>`;
 }
 
 function openPanel(mode, note, play = false) {
@@ -1474,6 +1586,7 @@ function openPanel(mode, note, play = false) {
   document.body.classList.add('np-open');
   requestAnimationFrame(() => { el.classList.remove('out'); glidePadding(); });
   markSelected(note.id);
+  renderDock();
   el.querySelectorAll('[data-cat]').forEach((b) => {
     b.onclick = () => {
       const c = b.dataset.cat, cat = panel.cat === c ? null : c;
@@ -1489,7 +1602,7 @@ function openPanel(mode, note, play = false) {
   });
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
   on('npSave', () => finishNote(true));
-  on('npDel', () => (mode === 'rec' ? finishNote(false) : removeNote(note.id, true)));
+  on('npDel', () => (mode === 'rec' ? finishNote(false) : note.shared ? removeShared(note) : removeNote(note.id, true)));
   on('npX', () => closePanel());
   on('npOk', () => closePanel());
   on('npEdit', () => openPanel('edit', note));
@@ -1524,6 +1637,7 @@ function closePanel() {
   document.body.classList.remove('np-open');
   markSelected(null);
   glidePadding();
+  renderDock();
 }
 
 // A note's voice clip, read ahead of the tap: this phone's from its own storage, another phone's from the
@@ -1637,7 +1751,7 @@ notes.subscribe(() => {
   document.querySelectorAll('[data-send]').forEach((el) => { el.className = 'sendline ' + l.cls; el.textContent = l.text; });
   document.querySelectorAll('[data-report]').forEach((el) => { el.textContent = rep; el.hidden = !rep; });
   if ($('mSendNow')) $('mSendNow').hidden = !(s.notes + s.reports);
-  if (screen === 'map') { renderPins(); drawCoverage(); renderMapBar(); renderLayers(); if (nm.fitted !== true) fitMap(false); }
+  if (screen === 'map') { renderPins(); drawCoverage(); renderMapBar(); renderLayers(); if (nm.fitted !== true) fitMap(false); renderDock(); }
   else if (screen === 'nav') renderPins();               // other phones' notes, read again
 });
 window.addEventListener('online', () => { notes.wake(); if (screen !== 'home') { refreshShared(true); refreshCover(true); } });
@@ -1685,12 +1799,15 @@ function mapCity() {
 const viewCity = () => NETS.find((c) => c.id === nm.city) || NETS[0];
 const inCity = (city, lon, lat) => lon >= city.bbox[0] && lon <= city.bbox[2] && lat >= city.bbox[1] && lat <= city.bbox[3];
 
-function openMap() {
+// sweepDay: from the loaded day's card, on its missed stretches, with the sweep of them planned at once (1.19)
+function openMap(sweepDay = false) {
   if (screen !== 'home') return;
+  const n = sweepDay && day ? makeNav() : null, gaps = dayGaps(n).map((g) => g.line);
+  if (gaps.length && !settings.layers.cov) { settings.layers.cov = true; saveSettings(); }
   screen = 'map';
   $('home').hidden = true; $('navUi').hidden = true;
   $('nm').hidden = false; document.body.classList.add('nm-on');
-  nm.fitted = false; nm.city = mapCity().id;
+  nm.fitted = false; nm.city = ((gaps.length && cityAt(...gaps[0][0])) || mapCity()).id;
   showLayers(false);
   renderMapBar();
   refreshShared(true); refreshCover(true, true);
@@ -1699,29 +1816,39 @@ function openMap() {
   if (!nm.bound) {                                     // once the map has been moved by hand, it stays where it is
     nm.bound = true;
     map.on('movestart', (e) => { if (e.originalEvent && screen === 'map') nm.fitted = true; });
-    map.on('moveend', () => { if (screen === 'map') followCity(); });
+    map.on('moveend', () => { if (screen === 'map') { followCity(); renderDock(); } });
     map.on('click', () => { if (screen === 'map') showLayers(false); });
   }
   loaded.then(() => {
     if (screen !== 'map') return;
-    for (const id of ['all', 'missed', 'far', 'near', 'back', 'man']) setLine(id, null);   // no route here
+    for (const id of ['all', 'missed', 'far', 'near', 'back', 'man', 'gaps', 'swept']) setLine(id, null);   // no route here
     setHead(null);
     applyPadding();
     applyLayers();
     renderPins();
-    fitMap(false);
+    if (gaps.length) { fitTo(gaps.flat(), false); planDay('map', n); } else fitMap(false);
+    renderDock();
   });
   backfillCoverage();
 }
 function closeMap() { if (screen === 'map') renderHome(); }
+function leaveMap() {
+  closePanel(); showLayers(false); dropPlan();
+  screen = 'home';
+  $('nm').hidden = $('nmToast').hidden = true; document.body.classList.remove('nm-on');
+  renderPins(); applyLayers();                         // no pins on the start screen; the lots back as when driving
+}
 
-// The map's middle: below the bar (beside it, in landscape), above a note's card
+// The map's middle: below the bar (beside it, in landscape), above a note's card or the sweep's plan; where there
+// are gaps to sweep, above their button
 function mapScreenPadding(land) {
   const bar = $('nmBar').getBoundingClientRect();
   if (land) return { top: 16, bottom: 16, left: Math.round(bar.right + 8), right: 16 };
   const np = $('np'), top = Math.round(bar.bottom + 8);
   let bottom = 16;
   if (panel && !np.hidden) bottom = Math.round(np.offsetHeight + (parseFloat(getComputedStyle(np).bottom) || 10) + 12);
+  else if (sweepPlan && !$('nmSweep').hidden) bottom = Math.round(innerHeight - $('nmSweep').getBoundingClientRect().top + 12);
+  else if (settings.layers.cov && mapGaps().some((g) => inCity(viewCity(), ...middleOf(g)))) bottom = DOCK;
   return { top, bottom: Math.max(16, Math.min(bottom, innerHeight - top - 120)), left: 0, right: 0 };
 }
 
@@ -1745,6 +1872,15 @@ function fitMap(glide) {
   nm.fitted = true;
   map.fitBounds(b, { ...how, padding: { top: 52, bottom: 24, left: 24, right: 24 }, maxZoom: 16 });
 }
+// Close up on these places, [lon, lat] each: a day's missed stretches, a sweep's plan
+function fitTo(points, glide) {
+  if (!mapReady || !points.length) return;
+  const b = new maplibregl.LngLatBounds();
+  for (const at of points) b.extend(at);
+  nm.fitted = true;
+  applyPadding();
+  map.fitBounds(b, { bearing: 0, pitch: 0, duration: glide ? 700 : 0, padding: { top: 28, bottom: 24, left: 28, right: 28 }, maxZoom: 16.5 });
+}
 
 // The city under the middle of the map: its button lit and its numbers in the bar, and the map opens there
 // next time
@@ -1757,7 +1893,7 @@ function followCity() {
 function chooseCity(id) {
   nm.city = id; settings.mapCity = id; saveSettings();
   nm.fitted = false;
-  closePanel();
+  closePanel(); dropPlan();
   renderMapBar(); renderLayers();
   fitMap(true);
 }
@@ -1850,6 +1986,7 @@ function showLayers(on) {
   const el = $('nmPanel'), btn = $('nmLayersBtn');
   el.hidden = !on;
   btn.classList.toggle('on', on); btn.setAttribute('aria-expanded', String(on));
+  renderDock();
   if (!on) return;
   closePanel();
   const top = Math.round($('nmBar').getBoundingClientRect().bottom + 8);
@@ -1859,7 +1996,7 @@ function showLayers(on) {
 function toggleLayer(id) {
   settings.layers[id] = !settings.layers[id]; saveSettings();
   if (id === 'notes' && !settings.layers.notes) closePanel();
-  applyLayers(); renderPins(); renderMapBar(); renderLayers();
+  applyLayers(); renderPins(); renderMapBar(); renderLayers(); renderDock();
   if (id === 'cov' && settings.layers.cov) refreshCover(true, !notes.coverState().at);
 }
 function setNoteDays(days) {
@@ -1888,16 +2025,35 @@ $('nmCity').querySelectorAll('button').forEach((b) => { b.onclick = () => choose
 
 /* the coverage layer (1.17) */
 
+// Less than this driven is no drive, only the app opened at a desk and a street skipped to see what happens: what
+// it "missed" is not missing (1.19). What was driven always counts, however little.
+const DRIVE_MIN = 100;           // m
 // Every drive's lines, this phone's and every other phone's as last read, unpacked once per change
 const coverRuns = () => [...notes.coverMine, ...notes.coverOthers];
-let coverCache = { key: null, driven: [], missed: [], km: null }, coverDrawn = null;
+const unpacked = new Map();
+function runLines(c) {
+  const key = `${c.id}:${c.at}`;
+  if (!unpacked.has(key)) {
+    const get = (k) => (Array.isArray(c[k]) ? c[k] : []).map(unpackLine).filter((l) => l.length > 1);
+    for (const old of unpacked.keys()) if (old.startsWith(c.id + ':')) unpacked.delete(old);
+    unpacked.set(key, { driven: get('driven'), missed: (c.drivenKm || 0) * 1000 < DRIVE_MIN ? [] : get('missed') });
+  }
+  return unpacked.get(key);
+}
+let coverCache = { key: null, driven: [], missed: [], km: null, gaps: null }, coverDrawn = null;
 function coverLines() {
   const runs = coverRuns(), key = runs.map((c) => `${c.id}:${c.at}`).join(',');
   if (coverCache.key !== key) {
-    const get = (k) => runs.flatMap((c) => (Array.isArray(c[k]) ? c[k] : []).map(unpackLine).filter((l) => l.length > 1));
-    coverCache = { key, driven: get('driven'), missed: get('missed'), km: null };
+    const all = runs.map(runLines);
+    coverCache = { key, driven: all.flatMap((r) => r.driven), missed: all.flatMap((r) => r.missed), km: null, gaps: null };
   }
   return coverCache;
+}
+// What is still missing on the map: passed by on a drive, and driven by none since, the same way (1.19)
+function mapGaps() {
+  const c = coverLines();
+  if (!c.gaps) c.gaps = openGaps(c.driven, c.missed);
+  return c.gaps;
 }
 function drawCoverage() {
   if (!mapReady || screen !== 'map' || !settings.layers.cov) return;
@@ -1906,7 +2062,7 @@ function drawCoverage() {
   coverDrawn = c.key;
   const lines = (coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates } });
   map.getSource('cov-driven').setData(lines(c.driven));
-  map.getSource('cov-missed').setData(lines(c.missed));
+  map.getSource('cov-missed').setData(lines(mapGaps().map((g) => g.line)));
 }
 
 // Kilometres of street driven in a city, every drive together: a street driven twice, or both ways, counts
@@ -1985,6 +2141,281 @@ async function backfillCoverage() {
   finally { backfilling = false; }
 }
 
+/* ------------------------------------------------------------------ the gap sweep (1.19) */
+
+// The missed stretches chained into one short drive (js/sweep.js), which then opens and is driven like any day's
+// route. On the map screen it takes the gaps on the screen, every drive's together; in the driving menu, this
+// day's. The plan is shown first: its length, about how long, and on the map its way. When it is over, the menu
+// and the start screen lead back to the day it was made from. Planned on a practice drive, it is practice too.
+const MAX_GAPS = 150;            // in one plan, at most (about 10 s of planning on a phone)
+const DOCK = 92;                 // px kept free at the bottom of the map screen for the button
+let sweepPlan = null;            // the plan on the screen: { on: 'map' | 'menu', part (0..1 while planning), res, day, error }
+let practised = [];              // the sweeps driven on this practice drive: they count on its day
+
+/* what is missing */
+
+const metresOf = (ranges) => ranges.reduce((t, [a, b]) => t + b - a, 0);
+const cutOut = ([a, b]) => slice(day.route, day.proj, a, b);
+const unfinished = (n) => n.mode !== 'done' && n.along < day.route.total - 30;
+// Stretches of the loaded route, less what these lines drive along; the same street missed twice is there once.
+// A bit left over between two of them is no street.
+function without(ranges, lines) {
+  return openGaps(lines, ranges.map(cutOut), 0).filter((g) => g.m >= MIN_GAP || g.m > metresOf([ranges[g.of]]) - 1)
+    .map((g) => [ranges[g.of][0] + g.from, Math.min(ranges[g.of][1], ranges[g.of][0] + g.to)]).sort((p, q) => p[0] - q[0]);
+}
+// The missed list of the loaded route, for a navigator on it. On a sweep: what is left of its gaps. On a day: what
+// lies behind the car undriven, less what a sweep or a car on another route has driven, and less what the rest of
+// the day passes again (it is still to come). Other drives of the same day don't count: driven again, it is wanted whole.
+function missedOf(n) {
+  if (n.need) return n.openRanges();
+  const left = undriven(n);
+  return unfinished(n) && left.length ? without(left, [cutOut([n.along, day.route.total])]) : left;
+}
+let stillCache = { key: null, out: null };
+function undriven(n) {                                 // whether or not the rest of the day passes them again
+  const ranges = n.coverage().missed;
+  if (!ranges.length) return ranges;
+  const others = [...notes.coverMine, ...notes.coverOthers, ...practised].filter((c) => c.id !== n.run && c.rh !== day.hash);
+  const key = [day.hash, ...others.map((c) => `${c.id}:${c.at}`), ...ranges.map(([a, b]) => `${Math.round(a)}-${Math.round(b)}`)].join(',');
+  if (stillCache.key !== key) stillCache = { key, out: without(ranges, others.flatMap((c) => runLines(c).driven)) };
+  return stillCache.out;
+}
+const missedNow = () => (nav ? missedOf(nav) : []);
+const longEnough = (ranges) => ranges.filter(([a, b]) => b - a >= MIN_GAP);
+// The same as it is listed and counted, { a, b, left }: on a sweep gap by gap, with the metres left of each
+const missedItems = (n = nav) => (!n ? [] : n.need ? n.openNeed().list : missedOf(n).map(([a, b]) => ({ a, b, left: b - a })));
+// What a sweep of it would drive: on a day's route the ones long enough to be a street
+const dayGaps = (n = nav) => (n && day.net ? missedItems(n).filter((g) => n.need || g.left >= MIN_GAP).map((g) => ({ line: cutOut([g.a, g.b]), m: g.left })) : []);
+
+/* planning */
+
+// Where the phone is, to start the drive at the near end: null when it doesn't say within a few seconds
+function whereAmI() {
+  if (!('geolocation' in navigator)) return Promise.resolve(null);
+  return new Promise((res) => {
+    const done = (p) => res(p && p.coords && p.coords.accuracy <= 300 ? { lat: p.coords.latitude, lon: p.coords.longitude, heading: null } : null);
+    setTimeout(() => done(null), 8000);                // a question about the location left unanswered
+    navigator.geolocation.getCurrentPosition(done, () => done(null), { enableHighAccuracy: true, maximumAge: 60000, timeout: 5000 });
+  });
+}
+
+async function planGaps(p, { gaps, from = null, end = null, name = T.sweepName }) {
+  const stopped = () => sweepPlan !== p;
+  try {
+    const netDoc = await loadNetwork(cityAt(...gaps[0].line[0]));
+    if (stopped()) return;
+    if (!netDoc) { p.error = T.sweepNoNet; renderPlan(); return; }
+    const rest = async (part) => {                     // the planning lets the screen draw, and stops when called off
+      p.part = part;
+      document.querySelectorAll('.sw-bar i').forEach((i) => { i.style.width = Math.round(part * 100) + '%'; });
+      await new Promise((r) => setTimeout(r, 0));
+      if (stopped()) throw new Error('called off');
+    };
+    const res = await planSweep({ netDoc, gaps, from, end, name, rest });
+    const d = res && await readDay(res.text, name, { need: res.need, gaps: res.gaps, metres: res.metres, back: null, end });
+    if (stopped()) return;
+    // Read back as a route it has to come out the same, or its gaps would lie in the wrong places
+    if (d && (!d.net || Math.abs(d.route.total - res.total) > 5)) throw new Error(`planned ${res.total} m, read ${d.route.total} m`);
+    if (d) { p.res = res; p.day = d; } else p.error = T.sweepNone;
+  } catch (e) {
+    if (stopped()) return;
+    console.warn('gap sweep:', e);
+    p.error = T.sweepNone;
+  }
+  renderPlan();
+}
+
+// The gaps on the map screen: those whose middle can be seen, in the city in view
+function middleOf(g) {
+  if (!g.mid) {
+    const L = g.line, kx = Math.cos(L[0][1] * Math.PI / 180), len = (i) => Math.hypot((L[i][0] - L[i - 1][0]) * kx, L[i][1] - L[i - 1][1]);
+    let half = 0, i = 1;
+    for (let k = 1; k < L.length; k++) half += len(k) / 2;
+    while (i < L.length - 1 && half > len(i)) half -= len(i++);
+    const t = Math.min(1, half / (len(i) || 1));
+    g.mid = [L[i - 1][0] + t * (L[i][0] - L[i - 1][0]), L[i - 1][1] + t * (L[i][1] - L[i - 1][1])];
+  }
+  return g.mid;
+}
+function gapsInView() {
+  if (!mapReady || screen !== 'map') return [];
+  const land = innerWidth > innerHeight && innerHeight < 560, bar = $('nmBar').getBoundingClientRect(), city = viewCity();
+  const x0 = land ? bar.right : 0, y0 = land ? 0 : bar.bottom, y1 = innerHeight - (land ? 0 : DOCK);
+  return mapGaps().filter((g) => {
+    const at = middleOf(g);
+    if (!inCity(city, ...at)) return false;
+    const { x, y } = map.project(at);
+    return x >= x0 && x <= innerWidth && y >= y0 && y <= y1;
+  });
+}
+async function planOnMap() {
+  const gaps = gapsInView();
+  if (!gaps.length || gaps.length > MAX_GAPS) return;
+  const p = sweepPlan = { on: 'map', part: 0 };
+  renderPlan();
+  loadNetwork(cityAt(...gaps[0].line[0]));             // the street data meanwhile
+  const from = await whereAmI();
+  if (sweepPlan === p) await planGaps(p, { gaps, from });
+}
+
+// The loaded day's own gaps (n: its navigator), in the menu or, from its card on the start screen, on the map: from the
+// car by way of them to where the day goes on, if it isn't over. The other drives are read again first, for a few
+// seconds at most: another car may have driven some of them by now.
+async function planDay(on, n) {
+  const p = sweepPlan = { on, part: 0 }, t = Date.now();
+  renderPlan();
+  if (notes.configured) {
+    notes.fetchCoverage(false);
+    while (notes.coverState().busy && Date.now() - t < 4000) await new Promise((r) => setTimeout(r, 100));
+  }
+  let from = on === 'menu' && lastRawFix ? { lat: lastRawFix.lat, lon: lastRawFix.lon, heading: n.heading } : null;
+  if (!from && !sim) from = await whereAmI();
+  if (sweepPlan !== p) return;
+  const gaps = dayGaps(n), R = day.route, sw = day.sweep;
+  if (!gaps.length) { p.error = T.sweepDoneAll; renderPlan(); return; }
+  let end = sw ? sw.end : null;
+  if (!sw && unfinished(n)) {
+    const [x, y] = pointAt(R, n.along), [x2, y2] = pointAt(R, n.along + 10), [lat, lon] = day.proj.toLL(x, y);
+    end = { lat, lon, heading: bearing(x, y, x2, y2) };
+  }
+  await planGaps(p, { gaps, from, end, name: sw ? day.name : `${T.sweepName} · ${day.name}` });
+}
+
+/* the plan on the screen */
+
+function planHtml(p) {
+  const head = (sub) => `<div class="sw-head"><span class="mb-icon">${UI.sweep}</span><div class="mb-text"><div class="mb-title">${T.sweep}</div><div class="mb-sub">${sub}</div></div></div>`;
+  if (p.error) return head(esc(p.error)) + `<div class="np-btns"><button class="btn" id="swCancel">${T.close}</button></div>`;
+  if (!p.res) {
+    return head(T.sweepPlanning) + `<div class="sw-bar" role="progressbar" aria-label="${T.sweepPlanning}"><i style="width:${Math.round(p.part * 100)}%"></i></div>
+      <div class="np-btns"><button class="btn" id="swCancel">${T.cancel}</button></div>`;
+  }
+  const r = p.res, mins = Math.max(1, Math.round(r.total / driveSpeed() / 60));
+  const fact = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  return head(`${T.gapsN(r.gaps)} · ${T.dist(r.metres)}`)
+    + `<dl class="sw-facts">${fact(T.sweepRoute, T.dist(r.total))}${fact(T.sweepTime, `≈ ${T.timeLeft(Math.floor(mins / 60), mins % 60)}`)}${r.toStart == null ? '' : fact(T.sweepToStart, T.dist(r.toStart))}</dl>
+    ${r.lost ? `<p class="sw-lost">${esc(T.sweepLost(r.lost))}</p>` : ''}
+    <div class="np-btns"><button class="btn" id="swCancel">${T.cancel}</button><button class="btn primary" id="swGo">${T.sweepGo}</button></div>`;
+}
+function renderPlan() {
+  const p = sweepPlan;
+  if (!p) return;
+  const onMap = p.on === 'map', el = $(onMap ? 'nmSweep' : 'sheet');
+  el.innerHTML = onMap ? planHtml(p) : `<div class="grab-zone"><div class="grab"></div></div><div class="sweepcard">${planHtml(p)}</div>`;
+  if (onMap) { el.dataset.sig = ''; renderDock(); drawPlan(p.res); } else { el.scrollTop = 0; showSheet(); }
+  const cancel = el.querySelector('#swCancel'), go = el.querySelector('#swGo');
+  cancel.onclick = () => { if (onMap) dropPlan(); else openMenu(); };
+  if (go) go.onclick = () => beginSweep();
+}
+// Its way on the map: violet under the red dashes, with arrows and a dot where it starts
+function drawPlan(res) {
+  if (!mapReady) return;
+  map.getSource('plan').setData(lineData(res ? res.line : null));
+  map.getSource('planstart').setData(res ? { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: res.line[0] } } : { type: 'FeatureCollection', features: [] });
+  if (res) fitTo(res.line, true);
+}
+function dropPlan() {
+  if (!sweepPlan || sweepPlan.on !== 'map') return;
+  sweepPlan = null;
+  $('nmSweep').innerHTML = '';
+  drawPlan(null); renderDock(); glidePadding();
+}
+const dropSheetPlan = () => { if (sweepPlan && sweepPlan.on === 'menu') sweepPlan = null; };
+
+// The bottom of the map screen: the plan, or the button for the gaps on the screen. A note's card and the layers
+// card take its place while they are open.
+function renderDock() {
+  const el = $('nmSweep'), covered = screen !== 'map' || nm.layersOpen || !!panel, p = sweepPlan && sweepPlan.on === 'map';
+  el.className = p ? 'sweepcard glass' : '';
+  if (covered || p) { el.hidden = covered; return; }
+  const gaps = settings.layers.cov ? gapsInView() : [], many = gaps.length > MAX_GAPS;
+  el.hidden = !gaps.length;
+  const sub = many ? `${T.gapsN(gaps.length)} · ${T.sweepMany}` : `${T.gapsN(gaps.length)} · ${T.dist(gaps.reduce((t, g) => t + g.m, 0))}`;
+  if (!gaps.length || el.dataset.sig === sub) return;   // the same button is left alone: a finger may be on it
+  el.dataset.sig = sub;
+  el.innerHTML = `<button class="sweepbtn glass" id="nmSweepBtn"${many ? ' disabled' : ''}><span class="mb-icon">${UI.sweep}</span>
+    <span class="mb-text"><span class="mb-title">${T.sweep}</span><span class="mb-sub">${sub}</span></span>${many ? '' : `<span class="mb-go">${UI.chev}</span>`}</button>`;
+  $('nmSweepBtn').onclick = () => planOnMap();
+}
+
+/* driving it */
+
+// The plan's start button. Everything is ready, so the drive starts in the tap itself (an iPhone lets sound begin
+// only there). The day in hand is saved as it stands.
+function beginSweep() {
+  const p = sweepPlan;
+  if (!p || !p.day) return;
+  const d = p.day, from = day, back = d.sweep.back = backOf(from);
+  if (sim) { sweepPlan = null; practise(d); return; }
+  if (screen === 'nav') { closeMenu(); stopDriving(); } else leaveMap();
+  sweepPlan = null;
+  if (back && back.number == null && !from.sweep && !store.set(K.back, { text: from.text, name: from.name })) d.sweep.back = null;
+  setDay(d, true);
+  startNav({ restart: true });
+}
+// The day a sweep goes back to: one of the app's own by its number; of a route opened from a file, the text is kept
+function backOf(d) {
+  if (!d) return null;
+  if (d.sweep) return d.sweep.back;                    // planned again while sweeping: still the same day
+  const meta = store.get(K.dayMeta, {}), number = Object.keys(meta).find((k) => meta[k].hash === d.hash);
+  return { name: d.name, hash: d.hash, number: number == null ? null : Number(number) };
+}
+// Back to that day, as it was left; drive: straight on from where it stopped (unless it was over)
+async function leaveSweep(drive = false) {
+  const back = day && day.sweep && day.sweep.back;
+  if (!back) return;
+  if (sim) {
+    const was = simBackup.was;
+    if (!was || was.nav.mode === 'done' || was.nav.along > was.day.route.total - 30) { stopSim(true); return; }
+    const c = coverOf(nav, day, nav.run, null);        // what the practised sweep drove counts on the practised day
+    if (c) practised.push({ ...c, at: Date.now() });
+    practise(was.day, was);
+    return;
+  }
+  if (screen === 'nav') { stopDriving(); screen = 'home'; $('navUi').hidden = true; $('home').hidden = false; }
+  $('home').innerHTML = loadingHtml(`${T.loading} ${esc(back.name)}`);
+  try {
+    const text = back.number == null ? (store.get(K.back, null) || {}).text : await loadSurveyDay(back.number);
+    if (!text) throw new Error('no longer on this phone');
+    await openDay(text, true, back.name);
+    if (back.number != null) rememberDay(back.number);
+  } catch (e) {
+    console.error(e);
+    dayPickerOpen = true;
+    renderHome(`${T.readError} ${back.name}`);
+    return;
+  }
+  const prog = savedProgress();
+  if (drive && !(prog && prog.along > day.route.total - 30)) startNav({}); else renderHome();
+}
+// On a practice drive: nothing is kept, and the simulated car drives on from where it is. was: the practised day
+// it goes back to, as it was left.
+function practise(d, was = null) {
+  clearInterval(simTimer); simTimer = null;
+  closeMenu(); closePanel(); hideSoon();
+  const [lat, lon] = day.proj.toLL(sim.x, sim.y), { heading } = sim;
+  if (was) simBackup.was = null;
+  else if (!day.sweep) simBackup.was = { day, nav, trace };
+  setDay(d, false);
+  nav = was ? was.nav : makeNav(false); trace = was ? was.trace : [];
+  sim = new SimCar(nav, { speed: 9, noise: 3, seed: (Date.now() & 0xffff) + 1, startAlong: nav.along });
+  [sim.x, sim.y] = d.proj.toXY(lat, lon); sim.heading = heading; sim.mode = 'follow';
+  startNav({});
+  runSim();
+}
+
+// While sweeping, under the turn card: how many gaps are left, and how far the next one is
+function renderGapChip(snap) {
+  const left = nav.need && !paused && (snap.mode === 'route' || snap.mode === 'back') ? nav.openNeed().gaps : 0;
+  $('gapChip').hidden = !left;
+  if (!left) return;
+  const back = snap.mode === 'back' ? snap.back : null, at = back ? back.target.along : snap.along, to = nav.mattersFrom(at);
+  const way = back ? (back.path ? back.path.total - back.pos : null) : 0;
+  const here = !back && to - at <= 10;
+  $('gapChip').classList.toggle('here', here);
+  $('gapText').textContent = T.gapPill(left, here ? T.gapHere : way == null || to >= day.route.total ? '' : T.dist(way + to - at));
+}
+
 function phoneRow() {
   if (!notes.configured) return '';
   return `<div class="phonerow"><label for="hPhone">${T.phoneName}</label>
@@ -1997,14 +2428,16 @@ function phoneRow() {
 async function dayReport(how) {
   if (!nav || !day || sim) return;
   saveProgress(); saveTrace();
-  const c = nav.coverage(), total = day.route.total || 1, r2 = (v) => Math.round(v * 100) / 100;
+  const c = nav.coverage(), missed = missedItems(), total = day.route.total || 1, r2 = (v) => Math.round(v * 100) / 100;
+  // of a sweep only its gaps count, not the way from one to the next
+  const part = nav.need ? metresOf(nav.sweptRanges()) / (metresOf(nav.drivenRanges((k) => nav.needed[k])) || 1) : c.driven / total;
   const started = trace.length ? trace[0][0] * 1000 : null;
   const made = routeNotes().filter((n) => !n.sim && !n.pending && (!started || n.t >= started)).length;
   await notes.addReport({
     rh: day.hash, route: day.name, started, finished: Date.now(), how,
-    routeKm: r2(total / 1000), drivenKm: r2(c.driven / 1000), coveredPct: r2(Math.min(100, c.driven / total * 100)),
-    missedCount: c.missed.length, missedM: Math.round(c.missedMeters), notesCount: made,
-  }, { driven: trace.length ? trackGpx() : null, missed: c.missed.length ? missedGpx(c.missed) : null });
+    routeKm: r2(total / 1000), drivenKm: r2(c.driven / 1000), coveredPct: r2(Math.min(100, part * 100)),
+    missedCount: missed.length, missedM: Math.round(missed.reduce((t, g) => t + g.left, 0)), notesCount: made,
+  }, { driven: trace.length ? trackGpx() : null, missed: missed.length ? missedGpx(missedNow()) : null });
 }
 async function finishDay() {
   if (!nav || sim) return;
@@ -2074,10 +2507,10 @@ function putCoverage() {
 function coverOf(n, d, run, started) {
   const R = d.route, P = d.proj, c = n.coverage(), r2 = (v) => Math.round(v * 100) / 100;
   const pack = (ranges) => ranges.map(([a, b]) => packLine(slice(R, P, a, b))).filter(Boolean);
-  const driven = pack(n.drivenRanges()), missed = pack(c.missed);
+  const drove = c.driven >= DRIVE_MIN, driven = pack(n.drivenRanges()), missed = drove ? pack(c.missed) : [];
   if (!driven.length && !missed.length) return null;
   return { id: run, rh: d.hash, route: d.name, routeKm: r2(R.total / 1000), drivenKm: r2(c.driven / 1000), started,
-    driven, missed, drivenM: Math.round(c.driven), missedM: Math.round(c.missedMeters) };
+    driven, missed, drivenM: Math.round(c.driven), missedM: drove ? Math.round(c.missedMeters) : 0 };
 }
 function saveTrace() {
   if (!day || sim) return;
@@ -2215,13 +2648,17 @@ function startSim() {
   stopGps();
   // A practice drive never touches the real day: keep the real progress aside and put it back afterwards
   saveProgress(); saveTrace();
-  simBackup = { prog: nav.serialize(), trace, run: nav.run };
+  simBackup = { day, prog: nav.serialize(), trace, run: nav.run, was: null };
   trace = [];
   sim = new SimCar(nav, { speed: 9, noise: 3, seed: (Date.now() & 0xffff) + 1, startAlong: nav.along });
   simClock = 0; simFed = -1;
   hideGpsHelp();
   $('simBar').hidden = false;
   renderSimBar(); applyPadding();
+  runSim();
+}
+function runSim() {
+  clearInterval(simTimer);
   simTimer = setInterval(() => {
     const dt = 0.1 * simMult;
     const fx = sim.step(dt);
@@ -2241,8 +2678,10 @@ function stopSim(restartGps = false) {
   $('simBar').hidden = true;
   applyPadding();
   if (wasSim && simBackup) {
+    if (day !== simBackup.day) { day = simBackup.day; lastSnap = null; lastRawFix = null; moving.prev = null; }      // it went on into a sweep: back to the route it began on
+    practised = [];
     nav = makeNav(false); nav.restore(simBackup.prog); nav.run = simBackup.run || nav.run; trace = simBackup.trace; simBackup = null;
-    if (screen === 'nav') nav.start(nav.along);
+    if (screen === 'nav') { nav.start(nav.along); if (!lastSnap) { renderWaiting(T.waitingGps); renderStatus(nav.along); showWholeDay(); renderPins(); } }
     refreshCoverage(false);
   }
   for (const id of notes.dropPractice()) { removePin(id); if (panel && panel.id === id) closePanel(); }
@@ -2292,7 +2731,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   const saved = store.get(K.route, null);
   if (saved && saved.text) {
     $('home').innerHTML = `<div class="wrap"><div class="card"><span class="spinner"></span>${T.loadingMap}</div></div>`;
-    try { await openDay(saved.text, false, saved.name); } catch (e) { console.error(e); day = null; }
+    try { await openDay(saved.text, false, saved.name, saved.sweep || null); } catch (e) { console.error(e); day = null; }
   }
   renderHome();
   refreshShared(true);                                // every phone's notes, ready for the route and the notes map
@@ -2322,6 +2761,11 @@ window.__sn = {
   putCoverage: () => putCoverage(), backfill: () => backfillCoverage(), fetchCoverage: (full = true) => notes.fetchCoverage(full),
   get cover() { return { mine: notes.coverMine.length, others: notes.coverOthers.length, state: notes.coverState(), lines: coverLines().driven.length, km: Object.fromEntries(NETS.map((c) => [c.id, cityKm(c)])) }; },
   get shared() { return notes.others; }, get sharedState() { return notes.sharedState(); }, fetchShared: () => notes.fetchShared(),
+  // the gap sweep (1.19)
+  get gaps() { return { map: mapGaps(), view: gapsInView().length, missed: missedNow(), day: nav ? dayGaps() : [] }; },
+  planOnMap: () => planOnMap(), planInMenu: () => planDay('menu', nav), beginSweep: () => beginSweep(), leaveSweep: (drive) => leaveSweep(drive),
+  get plan() { return sweepPlan && { on: sweepPlan.on, part: sweepPlan.part, error: sweepPlan.error || null, res: sweepPlan.res || null }; },
+  get practice() { return sim && { x: sim.x, y: sim.y, mode: sim.mode, speed: sim.speed, was: !!simBackup.was }; },
   get pins() { return [...pins].map(([id, mk]) => ({ id, cls: mk.getElement().className })); },
   get nav() { return nav; }, get map() { return map; }, get day() { return day; },
 };

@@ -39,6 +39,7 @@
       </div>
       <div class="pills">
         <div id="thenChip" class="pill glass then" hidden><span id="thenLabel"></span><span class="then-icon" id="thenIcon"></span></div>
+        <button id="gapChip" class="pill glass gapchip" hidden><i aria-hidden="true"></i><span id="gapText"></span></button>
       </div>
       <button id="soon" class="soon glass" hidden><span class="sp" id="soonPin"></span><span class="lbl" id="soonLbl"></span><span class="more" id="soonMore" hidden></span><b id="soonDist"></b></button>
       <div id="gpsHelp" class="glass gpshelp" hidden>
@@ -64,7 +65,7 @@
           <button id="btnNote" class="round glass notebtn" aria-label="Add a note"></button>
         </div>
       </div>
-      <div id="toast" class="glass toast" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
+      <div id="toast" class="glass toast" role="status" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
       <div id="simBar" class="glass simbar" hidden>
         <div class="sim-head"><span id="simTitle"></span><div class="seg3"><button data-mult="1">1×</button><button data-mult="4">4×</button><button data-mult="10">10×</button></div></div>
         <div class="sim-btns"><button id="simMiss"></button><button id="simStop"></button></div>
@@ -93,6 +94,10 @@
       <button id="nmLayersBtn" class="nm-back nm-layers-btn" aria-label="Layers" aria-expanded="false" aria-controls="nmPanel"></button>
     </div>
     <div class="nm-panel glass" id="nmPanel" role="dialog" aria-labelledby="nmPanelTitle" hidden></div>
+    <div class="nm-dock" id="nmDock">
+      <div id="nmToast" class="glass toast" role="status" hidden><span></span><button hidden></button></div>
+      <div id="nmSweep" hidden></div>
+    </div>
   </section>
 
   <!-- Start screen -->

@@ -83,6 +83,8 @@ export const UI = {
   layers: ui('<path d="M12 3.6l8.6 4.6L12 12.8 3.4 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M4.6 12.2L12 16.2l7.4-4M4.6 16.1L12 20.1l7.4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
   chev: ui('<path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'),
   lot: ui('<rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.7 16.8V7.4h3.1a2.9 2.9 0 010 5.8H9.7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  // the gap sweep (1.19): the missing dashes, driven
+  sweep: ui('<path d="M3.4 17.6h2.2M8.6 17.6h2.6M14 16.6c1.5-.9 2.2-2.3 2.2-4.2V5.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M11.8 9.2l4.4-4.6 4.4 4.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'),
   cov: ui('<path d="M3.8 18.6c3.2 0 3.6-4.4 6.6-4.4s3.2 2.6 5.4 2.6c2.6 0 2.2-9.6 4.6-11.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
 };
 

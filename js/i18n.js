@@ -32,7 +32,7 @@ export const STR = {
     matched: (p) => `Matched to the street map: ${p}%`,
     notMatched: 'Outside the street map: arrows only, no street names',
     progress: (d, t, p) => `${d} / ${t} km · ${p}%`,
-    missedSummary: (n, m) => (n ? `${n} missed ${n === 1 ? 'stretch' : 'stretches'} · ${m}` : 'Nothing missed so far'),
+    missedSummary: (n, m) => (n ? `${n} missed ${n === 1 ? 'stretch' : 'stretches'}\u00a0·\u00a0${m}` : 'Nothing missed so far'),
     dist: (m) => km(m, 'm', 'km'),
     kind: {
       left: 'Turn left', right: 'Turn right', 'slight-left': 'Bear left', 'slight-right': 'Bear right',
@@ -72,7 +72,8 @@ export const STR = {
     simSpeed: 'Speed',
     stopSim: 'Stop practice',
     endNav: 'Stop navigation',
-    skipped: (m) => `Skipped ${m}: on the missed list`,
+    skip: { listed: (m) => `Skipped ${m}: on the missed list`, again: (m) => `Skipped ${m}: the route passes there again`,
+      driven: (m) => `Skipped ${m}: already driven`, passed: (m) => `Skipped ${m}` },
     goBack: 'Go back',
     rejoined: 'Back on the route',
     jumped: (m) => `Moved on ${m}: on the missed list`,
@@ -140,6 +141,18 @@ export const STR = {
     covMine: 'This phone’s drives only', covError: 'could not load the coverage',
     city: { tbilisi: 'Tbilisi', batumi: 'Batumi' },
     playFail: 'Could not play: it needs the internet',
+    // deleting a note on the map (1.19)
+    deleting: 'Deleting…', restoring: 'Bringing it back…', goneForAll: 'Note deleted for everyone', backForAll: 'Note is back',
+    delOffline: 'No internet: the note was not deleted', delNotReady: 'Another phone’s note cannot be deleted yet: the database needs its update',
+    delFail: 'Not deleted: try again', undoFail: 'Could not bring it back: the office can', delGone: 'This note was already deleted',
+    // the gap sweep (1.19)
+    sweep: 'Sweep the gaps', sweepName: 'Missed stretches', gapsN: (n) => (n === 1 ? '1 stretch' : `${n} stretches`),
+    sweepPlanning: 'Planning…', sweepRoute: 'Route', sweepTime: 'Time', sweepToStart: 'To the start', sweepGo: 'Start',
+    sweepLost: (n) => `${n} left out: the street map has no way there`, sweepNone: 'No way to these stretches was found',
+    sweepNoNet: 'The street map could not be loaded: try with internet', sweepMany: 'Too many at once: zoom in',
+    sweepLeft: (n, m) => (n ? `${n} still to drive · ${m}` : 'Every gap is driven'), sweepBack: (name) => `Back to: ${name}`,
+    gapPill: (n, where) => `Missed: ${n}${where ? ` · ${where}` : ''}`, gapHere: 'here',
+    sweepPassed: (m) => `Skipped ${m}: nothing to film there`, sweepDoneAll: 'Every gap is driven.', sweepOver: 'Every gap is driven',
   },
   ka: {
     appName: 'STS NAV',
@@ -167,7 +180,7 @@ export const STR = {
     matched: (p) => `ქუჩების რუკას ემთხვევა: ${p}%`,
     notMatched: 'ქუჩების რუკის გარეთაა: მხოლოდ ისრები, ქუჩების სახელების გარეშე',
     progress: (d, t, p) => `${d} / ${t} კმ · ${p}%`,
-    missedSummary: (n, m) => (n ? `გამოტოვებული მონაკვეთები: ${n} · ${m}` : 'ჯერ არაფერი გამოტოვებულა'),
+    missedSummary: (n, m) => (n ? `გამოტოვებული მონაკვეთები: ${n}\u00a0·\u00a0${m}` : 'ჯერ არაფერი გამოტოვებულა'),
     dist: (m) => km(m, 'მ', 'კმ'),
     kind: {
       left: 'მოუხვიეთ მარცხნივ', right: 'მოუხვიეთ მარჯვნივ', 'slight-left': 'ოდნავ მარცხნივ', 'slight-right': 'ოდნავ მარჯვნივ',
@@ -208,7 +221,8 @@ export const STR = {
     simSpeed: 'სიჩქარე',
     stopSim: 'ვარჯიშის შეწყვეტა',
     endNav: 'ნავიგაციის შეწყვეტა',
-    skipped: (m) => `გამოტოვდა ${m}: დაემატა სიაში`,
+    skip: { listed: (m) => `გამოტოვდა ${m}: დაემატა სიაში`, again: (m) => `გამოტოვდა ${m}: მარშრუტი იქ კიდევ გაივლის`,
+      driven: (m) => `გამოტოვდა ${m}: იქ უკვე გავლილია`, passed: (m) => `გამოტოვდა ${m}` },
     goBack: 'უკან დაბრუნება',
     rejoined: 'ისევ მარშრუტზე ხართ',
     jumped: (m) => `გადახტა ${m}: დაემატა სიაში`,
@@ -276,6 +290,18 @@ export const STR = {
     covMine: 'მხოლოდ ამ ტელეფონის მგზავრობები', covError: 'დაფარვა ვერ ჩაიტვირთა',
     city: { tbilisi: 'თბილისი', batumi: 'ბათუმი' },
     playFail: 'ჩანაწერი ვერ ჩაირთო: საჭიროა ინტერნეტი',
+    // deleting a note on the map (1.19)
+    deleting: 'იშლება…', restoring: 'აღდგება…', goneForAll: 'შენიშვნა წაიშალა ყველასთვის', backForAll: 'შენიშვნა აღდგა',
+    delOffline: 'ინტერნეტი არ არის: შენიშვნა არ წაშლილა', delNotReady: 'სხვა ტელეფონის შენიშვნის წაშლა ჯერ არ შეიძლება: ბაზა განსაახლებელია',
+    delFail: 'ვერ წაიშალა, სცადეთ ხელახლა', undoFail: 'ვერ აღდგა: ოფისს შეუძლია აღადგინოს', delGone: 'ეს შენიშვნა უკვე წაშლილია',
+    // the gap sweep (1.19)
+    sweep: 'გამოტოვებულების გავლა', sweepName: 'გამოტოვებულები', gapsN: (n) => `${n} მონაკვეთი`,
+    sweepPlanning: 'იგეგმება…', sweepRoute: 'მარშრუტი', sweepTime: 'დრო', sweepToStart: 'დასაწყისამდე', sweepGo: 'დაწყება',
+    sweepLost: (n) => `${n} მონაკვეთი გეგმაში არ არის: ქუჩების რუკაზე იქ მისასვლელი ვერ მოიძებნა`, sweepNone: 'ამ მონაკვეთებამდე მისასვლელი ვერ მოიძებნა',
+    sweepNoNet: 'ქუჩების რუკა ვერ ჩაიტვირთა: სცადეთ ინტერნეტით', sweepMany: 'ერთად ძალიან ბევრია: მოაახლოვეთ რუკა',
+    sweepLeft: (n, m) => (n ? `დარჩა ${n} მონაკვეთი · ${m}` : 'ყველა გამოტოვებული გავლილია'), sweepBack: (name) => `დაბრუნება: ${name}`,
+    gapPill: (n, where) => `გამოტოვებული: ${n}${where ? ` · ${where}` : ''}`, gapHere: 'აქ',
+    sweepPassed: (m) => `გამოტოვდა ${m}: იქ გადასაღები არაფერი იყო`, sweepDoneAll: 'ყველა გამოტოვებული გავლილია.', sweepOver: 'ყველა გავლილია',
   },
 };
 
