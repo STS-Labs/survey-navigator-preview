@@ -36,11 +36,16 @@ export const SURVEY_DAYS = [
   // the turnover test loop (10 Dec 2026, for the 11 Dec camera test): Ninoshvili St by the boulevard, Melikishvili,
   // Memed Abashidze, K. Gamsakhurdia and back, 2.56 km a lap, 8 laps (20.5 km); made with tools/make_route.mjs
   { number: 202, name: 'Turnover ტესტი', file: 'data/routes/batumi_turnover_test.gpx' },
+  // the bigger turnover loop (10 Dec 2026, batumi-parking-turnover routes/bigger-loops, loop B): Ninoshvili,
+  // Melikishvili, Memed Abashidze, Mazniashvili, Chavchavadze, Taqaishvili, Parnavaz Mepe, Vazha-Pshavela,
+  // Gorgasali, Tavdadebuli, Rustaveli roundabout, K. Gamsakhurdia; 6.53 km a lap, 6 laps (39.2 km); one
+  // continuous route (Google Maps on the phone can only do it with stops)
+  { number: 203, name: 'Turnover 6.5 კმ', file: 'data/routes/batumi_turnover_6_5km.gpx' },
 ];
 
 // The tiles on the choose-day screen: only the days not marked hidden. Hidden days keep their files, their saved
 // progress and their coverage (SURVEY_DAYS still holds them); they are just not offered. Since 10 Dec 2026 only
-// Batumi 1 and the turnover test are shown.
+// the Batumi days are shown.
 export const PICKER_DAYS = SURVEY_DAYS.filter((day) => !day.hidden);
 
 export async function loadSurveyDay(number) {
