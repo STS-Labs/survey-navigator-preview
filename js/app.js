@@ -10,7 +10,7 @@ import { openGaps, planSweep, MIN_GAP } from './sweep.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.21.0 (10 Dec 2026)';
+const APP_VERSION = '1.21.1 (10 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show

@@ -76,6 +76,7 @@ export function hashText(s) {          // FNV-1a, enough to tell one day's file 
 /* ------------------------------------------------------------------ street network */
 
 // Flag bits written by tools/build_network.py
+const ESCAPE_MAX = 60;           // metres a car may go back out against a one-way from a closed barrier
 const F_CLASS = 15, F_ROUND = 64, F_DENIED = 128, F_MINOR = 256;
 const oneway = (f) => ((f >> 4) & 3) - 1;
 const MINOR_CLASSES = new Set([8]);            // service
@@ -191,6 +192,38 @@ export class Network {
       }
       if (any) this.gate = g;
     }
+    // A closed barrier at the end of a one-way road: a car that drove up to it can only turn round there and
+    // go back out the way it came, against the one-way, to the junction it came in by. Those stretches (the
+    // road from the barrier to that junction, nothing else joining it, at most ESCAPE_MAX long) are marked
+    // here; the way back uses them only straight after turning round at the barrier (see findWayBack).
+    this.escape = null;
+    if (this.gate) {
+      const esc = new Uint8Array(2 * nS);
+      let any = false;
+      for (let n = 0; n < nN; n++) {
+        if (!this.gate[n]) continue;
+        for (let k = this.adjStart[n]; k < this.adjStart[n + 1]; k++) {
+          const chain = [];
+          let h = this.adj[k], run = 0, junction = false;
+          while (run <= ESCAPE_MAX) {
+            chain.push(h); run += this.sLen[h >> 1];
+            const m = this.head(h);
+            if (this.gate[m] || this.deg[m] <= 1) break;
+            if (this.deg[m] >= 3) { junction = true; break; }
+            let next = -1;
+            for (let q = this.adjStart[m]; q < this.adjStart[m + 1]; q++) {
+              const g2 = this.adj[q];
+              if (g2 !== (h ^ 1) && this.head(g2) !== this.tail(h)) next = g2;
+            }
+            if (next < 0) break;
+            h = next;
+          }
+          if (!junction || run > ESCAPE_MAX) continue;
+          for (const c of chain) if (!this.allowed(c)) { esc[c] = 1; any = true; }
+        }
+      }
+      if (any) this.escape = esc;
+    }
     this.nodeCount = nN; this.segCount = nS;
   }
 
@@ -281,7 +314,7 @@ export class Network {
       const q = onSeg(x, y, this.X[this.sA[s]], this.Y[this.sA[s]], this.X[this.sB[s]], this.Y[this.sB[s]]);
       if (q.d > maxD) return;
       for (const h of [2 * s, 2 * s + 1]) {
-        if (!this.allowed(h)) continue;
+        if (!this.allowed(h) && !this.escapes(h)) continue;
         let pen = 0;
         if (heading != null) {
           const diff = Math.abs(angleDiff(heading, this.halfBearing(h)));
@@ -311,6 +344,9 @@ export class Network {
     }
     return false;
   }
+
+  // Is h the way back out (against a one-way) from a closed barrier? See `escape` in the constructor
+  escapes(h) { return this.escape !== null && this.gate !== null && this.escape[h] === 1; }
 
   // Does h1 -> h2 drive through a closed barrier at head(h1)? Turning round in front of it does not, nor
   // does a passage the day's own route makes (see openGate).
@@ -756,7 +792,10 @@ export function findWayBack(net, proj, car, heading, goals, maxCost = 8000, star
     const v = net.head(h), past = goal && goal.len && prev[h] >= 0 ? goal.len : 0;
     for (let k = net.adjStart[v]; k < net.adjStart[v + 1]; k++) {
       const g = net.adj[k];
-      if (!net.allowed(g) && !goals.has(g)) continue;
+      // Against a one-way only to get out from a closed barrier: turning round at it, then on along the
+      // same road back to the junction the car came in by
+      if (!net.allowed(g) && !goals.has(g)
+          && !(net.escapes(g) && ((g === (h ^ 1) && net.gate[net.head(h)] === 1) || net.escapes(h)))) continue;
       if (net.banned(h, g) || net.gated(h, g)) continue;
       const nc = c + past + turnCost(net, h, g, uturn) + (goals.has(g) ? 0 : streetCost(net, g, avoid));
       if (nc < dist[g]) { dist[g] = nc; prev[g] = h; heap.push(nc, g); }
@@ -779,12 +818,18 @@ const ON_TOL = 28;           // metres from the line that still count as "on the
 
 // Best place on `path` for a GPS fix, looking only between `from` and `to`. Places far from where the
 // car should be by now (`predicted`) cost extra, so a later pass of the same street never wins on noise.
-function matchPath(path, x, y, from, to, heading, speed, predicted, k = 0.15) {
+// `toTurn`: `to` is a U-turn; a car just past it on the way out matches the U-turn itself (how far it is
+// from there), so a car only gets past a U-turn from near it.
+function matchPath(path, x, y, from, to, heading, speed, predicted, k = 0.15, toTurn = false) {
   let best = null;
   const i0 = indexAt(path, from), A = path.along;
   for (let i = i0; i < path.X.length - 1 && A[i] <= to; i++) {
     const q = onSeg(x, y, path.X[i], path.Y[i], path.X[i + 1], path.Y[i + 1]);
-    const al = A[i] + q.t * (A[i + 1] - A[i]);
+    let al = A[i] + q.t * (A[i + 1] - A[i]), d = q.d;
+    if (al > to && toTurn) {
+      const u = (to - A[i]) / ((A[i + 1] - A[i]) || 1);
+      al = to; d = Math.hypot(x - path.X[i] - u * (path.X[i + 1] - path.X[i]), y - path.Y[i] - u * (path.Y[i + 1] - path.Y[i]));
+    }
     if (al < from || al > to) continue;
     let pen = 0;
     if (heading != null && speed > 2.5) {
@@ -792,8 +837,8 @@ function matchPath(path, x, y, from, to, heading, speed, predicted, k = 0.15) {
       pen = diff > 100 ? 60 : diff > 60 ? 25 : diff > 35 ? 8 : 0;
     }
     const off = Math.abs(al - predicted) - 25;
-    const score = q.d + pen + (off > 0 ? k * off : 0);
-    if (!best || score < best.score) best = { score, d: q.d, along: al, i, pen };
+    const score = d + pen + (off > 0 ? k * off : 0);
+    if (!best || score < best.score) best = { score, d, along: al, i, pen };
   }
   return best;
 }
@@ -839,6 +884,7 @@ export function findLap(R) {
 }
 
 const PIECE = 10;                      // coverage is kept in 10 m pieces of the route
+const REACH = 20;                      // metres before a U-turn from which the car may be past it
 // The pace of a drive before there is much of it: 20 km/h with the stops, weighing as much as 10 minutes of driving
 const PACE = { m: 3300, s: 600 };
 const BREAK = 180;                     // s; standing longer than this is a break, not traffic
@@ -851,6 +897,9 @@ export class Navigator {
     this.along = 0; this.mode = 'idle'; this.skips = [];
     this.lastFix = null; this.offCount = 0; this.back = null; this.prompted = new Map();
     this.wayBackSerial = 0; this.events = [];
+    // Where the route turns back on itself (U-turns: dead ends, turning round in a street), in route order
+    this.turnBacks = this.man.filter((m) => m.kind === 'uturn').map((m) => m.along);
+    this.reached = 0;            // the furthest place the car was seen driving towards, heading agreeing (see passLimit)
     // What has really been driven: a flag per 10 m piece, set from the car's own GPS track
     this.pieces = Math.ceil(route.total / PIECE);
     this.cov = new Uint8Array(this.pieces);
@@ -883,6 +932,15 @@ export class Navigator {
         this.cells.get(k).push(i);
       }
     }
+  }
+
+  // At a U-turn the way out runs back past the way in. Until the car has been seen driving towards the
+  // next one after `a` within REACH of it, the route beyond it (the way out of a dead end, the other side
+  // of the street) is not where the car can be, so a later pass of the same street never wins: the
+  // furthest place to look is that U-turn itself (a car seen there heading out has made the turn).
+  passLimit(a) {
+    for (const t of this.turnBacks) if (t > a + REACH) return t;
+    return Infinity;
   }
 
   markRange(a, b) {
@@ -989,7 +1047,7 @@ export class Navigator {
   }
 
   start(along = 0) {
-    this.along = clamp(along, 0, this.r.total);
+    this.along = clamp(along, 0, this.r.total); this.reached = this.along;
     if (this.startAlong == null) this.startAlong = this.along;
     this.lastGood = this.along;
     this.mode = 'acquire'; this.back = null; this.offCount = 0; this.forkCount = 0; this.runs = []; this.jumped = false;
@@ -998,7 +1056,7 @@ export class Navigator {
 
   restore(state) {
     if (!state) return;
-    this.along = clamp(state.along || 0, 0, this.r.total);
+    this.along = clamp(state.along || 0, 0, this.r.total); this.reached = this.along;
     this.maxProgress = clamp(state.maxProgress || this.along, 0, this.r.total);
     if (state.startAlong != null) this.startAlong = state.startAlong;
     this.skips = Array.isArray(state.skips) ? state.skips : [];
@@ -1040,7 +1098,7 @@ export class Navigator {
     if (!this.canShiftLap(d)) return false;
     const was = this.mode, to = clamp(this.along + d * this.lap.len, 0, this.r.total);
     this.maxProgress = d > 0 ? Math.max(this.maxProgress, to) : to;
-    this.along = this.lastGood = to; this.markFrom = null; this.away = null; this.floor = null;
+    this.along = this.lastGood = this.reached = to; this.markFrom = null; this.away = null; this.floor = null;
     if (was === 'done') this.mode = 'route';
     else if (was === 'back') this.start(to);          // the way back is to the other lap's place now
     return true;
@@ -1059,7 +1117,7 @@ export class Navigator {
       const m = this.man[Math.max(0, i - 2)];
       target = i >= 2 ? m.along + 5 : 0;
     }
-    this.along = target; this.lastGood = target; this.markFrom = null;
+    this.along = target; this.lastGood = target; this.markFrom = null; this.reached = target;
     this.mode = 'acquire'; this.back = null; this.offCount = 0; this.forkCount = 0; this.away = null; this.floor = null;
     this.jumped = dir > 0;          // if the car is not there, the way to it is "to the route", not "to where you stopped"
     return this.along;
@@ -1178,11 +1236,12 @@ export class Navigator {
 
     const tol = clamp(fix.acc ? fix.acc * 1.3 : ON_TOL, ON_TOL, 55);
     if (this.mode === 'acquire') {
+      const lim = this.passLimit(this.reached);
       const m = this.away ? this.afterAway(fix, heading, speed, tol)
-        : this.sure(matchPath(this.r, fix.x, fix.y, this.along - 60, this.along + 250, heading, speed, this.along, 0.05), fix, heading, tol);
+        : this.sure(matchPath(this.r, fix.x, fix.y, this.along - 60, Math.min(this.along + 250, lim), heading, speed, this.along, 0.05, lim <= this.along + 250), fix, heading, tol);
       if (m) {
         if (this.away) this.settle(m.along);
-        else { this.along = Math.max(this.along, m.along); this.lastGood = this.along; this.mode = 'route'; this.offCount = 0; }
+        else { this.along = Math.max(this.along, m.along); this.lastGood = this.reached = this.along; this.mode = 'route'; this.offCount = 0; }
         this.markFrom = this.along < 10 ? 0 : this.along;
         this.jumped = false;
       } else if (!this.away || this.away.tries >= 4) {
@@ -1198,14 +1257,19 @@ export class Navigator {
       // Only places the car could have reached since the last fix; after a long gap, look further
       const gap = dt > 4, v = Math.max(speed, gap ? 8 : 0);
       const ahead = gap ? clamp(v * dt * 1.6 + 200, 250, 6000) : Math.max(80, v * dt * 2 + 60);
-      const m = matchPath(this.r, fix.x, fix.y, this.along - 40, this.along + ahead, heading, speed, this.along + v * dt, gap ? 0.01 : 0.15);
+      // (after a long gap the car may have been through a U-turn meanwhile). Each metre away from where
+      // the car should be costs 0.3: a winding dead end's way out a few metres away never wins on GPS
+      // noise, while the true place still wins on a straight street (it would not from 1 up)
+      const limit = gap ? Infinity : this.passLimit(this.reached);
+      const m = matchPath(this.r, fix.x, fix.y, this.along - 40, Math.min(this.along + ahead, limit), heading, speed, this.along + v * dt, gap ? 0.01 : 0.3, limit <= this.along + ahead);
       if (m && m.d <= tol && m.pen < 60) {
+        if (gap || m.pen === 0) this.reached = Math.max(this.reached, m.along);
         if (gap) this.along = Math.max(this.along, m.along);
         else {
           // Smooth along the route: trust the car's speed, move part of the way towards the fix
           const predicted = this.along + speed * dt, innov = m.along - predicted;
           const g = speed < 1 ? 0.1 : Math.abs(innov) > 30 ? 0.3 : m.d < 6 ? 0.8 : 0.6;
-          this.along = Math.max(this.along, predicted + g * innov);
+          this.along = Math.max(this.along, Math.min(limit, predicted + g * innov));
         }
         // The last place the car surely drove the route (not a parallel street a few metres away)
         // (the fix itself, not the smoothed estimate, which runs a little ahead when the car turns off)
@@ -1237,12 +1301,13 @@ export class Navigator {
 
   // Places the car may rejoin: the route within 150 m behind the last sure point (driving that again costs
   // its length) or a little ahead of it (skipping street costs ten times its length). Between two gaps of a
-  // sweep nothing is skipped by coming back further on: anywhere up to the next gap will do.
-  goalsFor(a) {
+  // sweep nothing is skipped by coming back further on: anywhere up to the next gap will do. Up to the
+  // junction where the car left (`upTo`, at most 25 m on) costs only its length: the car may well have got there.
+  goalsFor(a, upTo = a) {
     const R = this.r, goals = new Map(), to = this.mattersFrom(a);
     for (let k = Math.max(0, indexAt(R, a - 150)); k < R.X.length - 1 && R.along[k] <= to + 30; k++) {
       if (R.node[k] < 0 || R.half[k] < 0 || R.along[k] < a - 150) continue;
-      const extra = R.along[k] <= to ? to - R.along[k] : (R.along[k] - to) * 10;
+      const A = R.along[k], extra = A <= to ? to - A : A <= upTo ? A - to : (A - to) * 10;
       const old = goals.get(R.half[k]);
       if (!old || extra < old.extra) goals.set(R.half[k], { extra, k, len: this.need ? streetCost(this.net, R.half[k]) : 0 });
     }
@@ -1268,7 +1333,7 @@ export class Navigator {
     const b = this.back, R = this.r;
     b.computedAt = fix.t; b.offPath = 0; b.pos = 0; b.replans++;
     let path = null;
-    if (this.net) path = findWayBack(this.net, this.proj, [fix.x, fix.y], heading, this.goalsFor(b.anchor));
+    if (this.net) path = findWayBack(this.net, this.proj, [fix.x, fix.y], heading, this.goalsFor(b.anchor, b.leftAt));
     if (path) {
       b.target = { i: path.goal.k, along: R.along[path.goal.k] };   // where this way back meets the route
       path.serial = ++this.wayBackSerial;
@@ -1282,7 +1347,8 @@ export class Navigator {
     const b = this.back, R = this.r;
     // 0) A false alarm (a GPS jump)? If the car keeps matching the route where it was, carry on as before
     if (!b.trailBroken) {
-      const t = matchPath(R, fix.x, fix.y, Math.max(b.trailAt, b.trail - 40) - 20, b.trail + Math.max(80, speed * dt * 2 + 60), heading, speed, b.trail + speed * dt, 0.15);
+      const lim = this.passLimit(this.reached), end = b.trail + Math.max(80, speed * dt * 2 + 60);
+      const t = matchPath(R, fix.x, fix.y, Math.max(b.trailAt, b.trail - 40) - 20, Math.min(end, lim), heading, speed, b.trail + speed * dt, 0.15, lim <= end);
       const poor = (fix.acc || 0) > 12;
       if (t && t.d <= 15 && t.pen < 25) {
         b.trail = b.trailAt = Math.max(b.trailAt, t.along); b.trailMiss = 0;
@@ -1312,7 +1378,9 @@ export class Navigator {
     }
     // 1) Back on the route near the junction we were sent to
     const T = b.target.along, driven = Math.max(T, b.lastGood);   // everything before `driven` was driven
-    const near = matchPath(R, fix.x, fix.y, T - 60, Math.max(T + 150, driven + 60), heading, speed, T, 0.05);
+    // (not beyond a U-turn after it: at the mouth of a dead end the way in, not the way out)
+    const lim = this.passLimit(driven), end = Math.max(T + 150, driven + 60);
+    const near = matchPath(R, fix.x, fix.y, T - 60, Math.min(end, lim), heading, speed, T, 0.05, lim <= end);
     const reachedT = b.passedT || (b.path && b.pos >= b.path.along[b.path.X.length - 2] - 10);
     // While the car follows the way back, a stretch of the route it happens to use further on doesn't count
     const usable = near && near.d <= 20 && near.pen < 25 && (near.along <= driven + 30 || reachedT || !onBack);
@@ -1389,7 +1457,7 @@ export class Navigator {
   // That is where it is. On a loop the lap is worked out from the time: the driver is told, to put it right if it isn't so.
   settle(along) {
     const { from, secs } = this.away, max = this.maxProgress;
-    this.along = Math.max(from, along); this.lastGood = this.along; this.mode = 'route'; this.offCount = 0; this.away = null;
+    this.along = Math.max(from, along); this.lastGood = this.reached = this.along; this.mode = 'route'; this.offCount = 0; this.away = null;
     if (this.along - from > 300) this.floor = { along: from, max, odo: this.odo };
     if (this.lap && this.pace() * secs > this.lap.len * 0.4) this.events.push({ type: 'lap', lap: this.lapNow() });
   }
@@ -1408,7 +1476,7 @@ export class Navigator {
   }
 
   resume(along, type, meters) {
-    this.mode = 'route'; this.along = along; this.lastGood = along; this.markFrom = along;
+    this.mode = 'route'; this.along = along; this.lastGood = along; this.markFrom = along; this.reached = along;
     this.back = null; this.runs = []; this.offCount = 0;
     this.events.push(meters != null ? { type, meters } : { type });
   }
