@@ -18,7 +18,8 @@ function city(name, file, box, want) {
   const dots = fc.features.filter((f) => f.geometry.type === 'Point');
   const holed = polys.filter((f) => f.geometry.coordinates.length > 1);
   const ev = fc.features.filter((f) => f.properties.ev > 0);
-  const got = { lots: fc.features.length, outlines: polys.length, holed: holed.length, dots: dots.length, ev: ev.length };
+  const again = fc.features.filter((f) => f.properties.again);               // the other floors of a car park already drawn
+  const got = { lots: fc.features.length, outlines: polys.length, holed: holed.length, dots: dots.length, ev: ev.length, again: again.length };
   for (const k of Object.keys(want)) check(got[k] === want[k], `${name}: ${got[k]} ${k}, expected ${want[k]}`);
   for (const f of polys) {
     f.geometry.coordinates.forEach((r, i) => {
@@ -33,8 +34,8 @@ function city(name, file, box, want) {
   return fc;
 }
 
-city('Tbilisi', 'data/tbilisi-lots.json', [44.60, 41.60, 45.10, 41.86], { lots: 3259, outlines: 3259, dots: 0 });
-const batumi = city('Batumi', 'data/batumi-lots.json', [41.53, 41.50, 41.77, 41.75], { lots: 1103, outlines: 983, holed: 3, dots: 120, ev: 5 });
+city('Tbilisi', 'data/tbilisi-lots.json', [44.60, 41.60, 45.10, 41.86], { lots: 3259, outlines: 3259, dots: 0, again: 0 });
+const batumi = city('Batumi', 'data/batumi-lots.json', [41.53, 41.50, 41.77, 41.75], { lots: 1103, outlines: 983, holed: 3, dots: 120, ev: 5, again: 9 });
 
 // Corner by corner against 2GIS: the lots in the source's order, bicycle parkings left out
 const src = process.argv[2];

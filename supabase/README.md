@@ -33,8 +33,9 @@ another phone's note.
 - **Phones delete** notes by marking them deleted, never for good. Since 1.19 any phone can do that to any
   note (`remove_note()`), and it goes from every phone's map. The phone that did it can undo it for an hour
   (`restore_note()`; the app offers it for 15 seconds).
-- **Phones read** every phone's notes from the last 90 days through `list_notes()`: when and where, the
-  type, the text, the phone's name, the route, the status and the clip's file name. They play the clips
+- **Phones read** every phone's notes through `list_notes()` (since 1.24 all of them, the newest 2,000 at most;
+  before, and when it is called without a date, those of the last 90 days): when and where, the type, the
+  text, the phone's name, the route, the status and the clip's file name. They play the clips
   from the public bucket. Since 1.17 they also read every phone's coverage through `list_coverage()`:
   the phone's name, the route, when the drive started, its km, its lines and where it stopped. Deleted notes, the phones'
   keys, the day reports and the tables themselves stay closed.

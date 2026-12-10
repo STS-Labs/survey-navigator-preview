@@ -27,7 +27,6 @@ const HOLD = 16000;             // ms after a note's last change before it goes 
 const KEEP_DAYS = 30;           // sent notes older than this are let go from the phone
 const MAX_REPORTS = 10;         // day reports waiting to go out, at most (each holds the day's GPX files)
 const TIMEOUT = 45000;          // ms for one request
-const SHARED_DAYS = 90;         // every phone's notes are read back from this many days
 const COVER_HOLD = 20000;       // ms after a drive's coverage last changed before it goes out
 const MAX_COVER = 60;           // this phone's drives kept for the map (the oldest that went out are let go first)
 const QUICK = 15000;            // ms for a request somebody is waiting for on the screen
@@ -396,13 +395,14 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   const decided = new Map();
   const usable = (r) => r && typeof r.id === 'string' && Number.isFinite(r.lat) && Number.isFinite(r.lon) && !Number.isNaN(Date.parse(r.created_at));
 
-  // Read every phone's notes. A failure keeps the last copy (and says why: no connection, or refused).
+  // Read every phone's notes, from the first on (until 1.24 those of the last 90 days). A failure keeps the last copy (and
+  // says why: no connection, or refused).
   async function fetchShared() {
     if (!configured || sharedStatus.busy) return;
     sharedStatus.busy = true; emit();
     try {
-      const began = now(), from = began - SHARED_DAYS * 864e5;
-      const r = await call('/rest/v1/rpc/list_notes', { body: JSON.stringify({ since: iso(from) }), type: 'application/json' });
+      const began = now();
+      const r = await call('/rest/v1/rpc/list_notes', { body: JSON.stringify({ since: iso(0) }), type: 'application/json' });
       const rows = await r.json();
       if (!Array.isArray(rows)) throw new Error('not a list of notes');
       let list = rows.filter(usable).map(fromRow);
@@ -413,7 +413,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
       }
       shared = { at: now(), list: list.sort((a, b) => b.t - a.t) };
       storage.set(K.shared, shared);
-      if (rows.length < MAX_LIST) noticeGone(began, from + 864e5);
+      if (rows.length < MAX_LIST) noticeGone(began);
       sharedStatus.err = null;
     } catch (e) {
       sharedStatus.err = e && e.net ? 'net' : 'refused';
@@ -425,11 +425,11 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
 
   // A note of this phone that was sent, and that the database no longer lists, has been deleted on another phone's
   // map (or in the office): it goes from here too, and comes back if it is brought back there (1.19)
-  function noticeGone(began, since) {
+  function noticeGone(began) {
     const listed = new Set(shared.list.map((n) => n.id));
     let any = false;
     for (const n of notes) {
-      if (n.sim || n.pending || n.del || !n.sv || (n.sat || 0) >= began || n.t < since) continue;
+      if (n.sim || n.pending || n.del || !n.sv || (n.sat || 0) >= began) continue;
       const gone = !listed.has(n.id);
       if (gone !== !!n.gone) { n.gone = gone; any = true; }
     }

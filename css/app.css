@@ -71,9 +71,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   height: 40px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px;
   font: 500 15px/1.3 var(--font); pointer-events: auto; white-space: nowrap;
 }
-.then { color: var(--t2); }
-.then-icon { width: 22px; height: 22px; display: inline-block; color: var(--t1); }
-.then-icon svg { width: 100%; height: 100%; display: block; }
 /* while sweeping the gaps (1.19): how many are left, and how far the next one is. Opens the menu. */
 .gapchip { color: var(--t1); border: 1px solid rgba(248, 113, 113, .45); font-variant-numeric: tabular-nums; }
 .gapchip i { width: 18px; height: 0; border-top: 4px dashed var(--red); }
@@ -94,7 +91,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .gh-icon { width: 24px; height: 24px; flex: none; color: var(--t1); }
 .gh-icon svg { width: 100%; height: 100%; display: block; }
 .gh-title { font: 500 17px/1.35 var(--font); }
-.gh-text { margin-top: 10px; font: 400 13px/1.4 var(--font); color: var(--t2); }
 .gh-btns { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .pc-text { font: 400 15px/1.45 var(--font); color: var(--t2); }
 .pausecard .btn { margin-top: 14px; }
@@ -111,10 +107,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .dock-row > .dock-right { margin-left: auto; margin-right: -4px; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
 .dock-right > * { pointer-events: auto; }
 .toast {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px; border-radius: 18px;
-  font: 500 17px/1.35 var(--font);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 18px;
+  font: 500 16px/1.35 var(--font);                                                       /* a skip and its way back on one line */
 }
-.toast button { flex: none; border: 0; background: none; padding: 4px 0; color: var(--violet); font: 600 17px/1.3 var(--font); }
+.toast button { flex: none; border: 0; background: none; padding: 4px 0; color: var(--violet); font: 600 16px/1.3 var(--font); }
 .simbar { border-radius: 22px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .sim-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #simTitle { font: 600 13px/1.3 var(--font); color: var(--violet); }
@@ -157,16 +153,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .car.off svg { filter: drop-shadow(0 0 11px rgba(251, 146, 60, .55)); }
 .car.paused .ring { stroke: var(--t3); }
 .car.paused svg { filter: none; }
-
-/* map credits: a small (i) under the pause button */
-.maplibregl-ctrl-top-right { top: calc(var(--st) + 202px); right: calc(var(--sr) + 26px); }
-.maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 0; }
-.maplibregl-ctrl-attrib.maplibregl-compact { min-height: 24px; background: var(--glass); border: 1px solid var(--hair); color: var(--t2); font: 400 11px/1.4 var(--font); }
-.maplibregl-ctrl-attrib a { color: var(--t2); }
-.maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { background: none; }
-.maplibregl-ctrl-attrib-button::before {
-  content: 'i'; position: absolute; inset: 0; display: grid; place-items: center; font: 600 13px/1 var(--font); color: var(--t2);
-}
 
 /* ---------------------------------------------------------------- menu sheet */
 .sheet-back { position: fixed; inset: 0; z-index: 20; background: var(--scrim); }
@@ -222,9 +208,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
   padding: calc(var(--st) + 18px) calc(var(--sr) + 16px) calc(var(--sb) + 24px) calc(var(--sl) + 16px);
 }
 .wrap { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-.brand img { display: block; width: 172px; height: auto; }
-.brand p { margin: 10px 0 0; font: 400 13px/1.4 var(--font); color: var(--t2); }
-.title { margin: 0 0 18px; font: 700 26px/1.2 var(--font); }
+.brand img { display: block; width: 172px; height: auto; margin: 0 auto; }
+/* the routes and the map, side by side under the logo, as wide as the tiles of the list (1.24) */
+.topbtns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.topbtn {
+  display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 54px; padding: 12px 8px; border-radius: 16px;
+  border: 1px solid var(--hair); background: var(--raised); color: var(--t1); font: 600 17px/1.3 var(--font);
+}
+.topbtn svg { width: 22px; height: 22px; flex: none; display: block; color: var(--violet); }
+.topbtn[aria-expanded="true"] { border-color: rgba(139, 124, 246, .55); background: rgba(139, 124, 246, .16); }
+.topbtn:active { filter: brightness(1.25); }
+@media (max-width: 355px) { .topbtn svg { display: none; } }                             /* an iPhone set to larger text is 320 wide */
 .days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .tile {
   display: flex; flex-direction: column; gap: 6px; min-height: 82px; padding: 16px; border-radius: 18px;
@@ -244,7 +238,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .daycard h2 { margin: 0 0 4px; font: 600 21px/1.25 var(--font); }
 .meta { margin: 0; font: 400 15px/1.4 var(--font); color: var(--t2); }
 .meta.small { margin-top: 4px; font-size: 13px; color: var(--t3); }
-.meta .warn { color: var(--amber); }
+.meta.warn { color: var(--amber); }
 .mini-map { display: block; width: 100%; height: 190px; border-radius: 16px; border: 1px solid var(--hair); background: var(--bg-map); }
 .go { display: contents; }                                                               /* its lines and buttons lie in the card like the others */
 .btn small { display: block; margin-top: 3px; font: 400 13px/1.3 var(--font); opacity: .75; }
@@ -268,7 +262,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: var(--raised); color: var(--t1); font: 600 17px/1.3 var(--font); text-align: center;
 }
 .btn.primary { background: var(--violet-strong); border-color: transparent; box-shadow: var(--glow); }
-.btn.quiet { background: transparent; border-color: transparent; box-shadow: none; color: var(--violet); }
 .btn:disabled { opacity: .5; }
 .loading {
   display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 22px; border: 1px solid var(--hair);
@@ -279,6 +272,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   animation: spin 1s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* on the loading screen only: whose map data it is, and the app's version (1.24) */
+.credits { position: fixed; left: 16px; right: 16px; bottom: calc(var(--sb) + 18px); margin: 0; text-align: center; font: 400 12px/1.5 var(--font); color: var(--t3); }
 .errnote {
   display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 18px;
   background: rgba(248, 113, 113, .12); border: 1px solid rgba(248, 113, 113, .35); font: 400 15px/1.45 var(--font);
@@ -287,7 +282,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px;
   background: var(--red); color: var(--bg-app); font: 700 14px/1 var(--font);
 }
-.credits { margin: 0; font: 400 13px/1.4 var(--font); color: var(--t3); }
 
 /* ---------------------------------------------------------------- driver notes (1.14) */
 .notebtn { color: var(--pink); }
@@ -400,16 +394,9 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
   width: 100%; min-height: 46px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--hair); background: var(--bg-app);
   color: var(--t1); font: 400 17px/1.3 var(--font); user-select: text; -webkit-user-select: text;
 }
-.phonerow p { margin: 0; font: 400 13px/1.4 var(--font); color: var(--t3); }
 
 /* ---------------------------------------------------------------- the map (1.15 notes map; 1.17 every layer) */
-/* on the start screen: a card of its own */
-.mapbtn {
-  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 14px 12px 12px; border-radius: 20px;
-  border: 1px solid rgba(139, 124, 246, .4); background: linear-gradient(135deg, rgba(116, 104, 240, .22), rgba(74, 222, 128, .07) 70%), var(--raised);
-  color: var(--t1); text-align: left;
-}
-.mapbtn:active { filter: brightness(1.25); }
+/* the gap sweep's button and card: a sign, a title and a line under it */
 .mb-icon { width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 14px; background: var(--violet-strong); box-shadow: var(--glow); }
 .mb-icon svg { width: 26px; height: 26px; display: block; }
 .mb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -420,31 +407,23 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 
 .nm-bar {
   position: fixed; z-index: 10; top: calc(var(--st) + 8px); left: calc(var(--sl) + 12px); right: calc(var(--sr) + 12px);
-  display: flex; align-items: flex-start; gap: 12px; padding: 10px; border-radius: 22px;
+  display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 22px;
 }
 .nm-back { width: 44px; height: 44px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--raised); color: var(--t1); display: grid; place-items: center; }
 .nm-back svg { width: 22px; height: 22px; }
-.nm-back:active, .nm-days button:active, .nm-city button:active { filter: brightness(1.25); }
+.nm-back:active, .nm-city button:active { filter: brightness(1.25); }
 .nm-layers-btn.on { background: var(--violet-strong); }
 .nm-tt { flex: 1; min-width: 0; }
 .nm-title { margin: 0; font: 600 18px/1.25 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nm-sub { font: 400 13px/1.4 var(--font); color: var(--t2); font-variant-numeric: tabular-nums;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .nm-city { display: inline-flex; margin: 8px 0 0; background: var(--raised); }
 .nm-city button { min-width: 0; height: 32px; padding: 0 14px; white-space: nowrap; }
-.nm-days { display: inline-flex; }
-.nm-days button { width: auto; min-width: 46px; padding: 0 11px; white-space: nowrap; }
 
 /* the layers card, under the bar */
 .nm-panel {
   position: fixed; z-index: 11; left: calc(var(--sl) + 12px); right: calc(var(--sr) + 12px); top: calc(var(--st) + 120px);
   max-height: calc(100% - var(--st) - var(--sb) - 140px); overflow: auto; -webkit-overflow-scrolling: touch;
-  padding: 6px 8px 10px; border-radius: 22px;
+  padding: 8px; border-radius: 22px;
 }
-.lp-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 2px 10px; }
-.lp-title { margin: 0; font: 600 15px/1.3 var(--font); color: var(--t2); }
-.lp-close { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--t2); display: grid; place-items: center; }
-.lp-close svg { width: 18px; height: 18px; }
 .lrow { border-radius: 16px; }
 .lrow + .lrow { margin-top: 2px; }
 .lrow.on { background: rgba(255, 255, 255, .035); }
@@ -469,12 +448,12 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 .lr-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 0 10px 12px 62px; }
 .key { display: inline-flex; align-items: center; gap: 7px; font: 400 13px/1.3 var(--font); color: var(--t2); white-space: nowrap; }
 .key i { display: block; flex: none; }
-.k-lot, .k-ev { width: 14px; height: 12px; border-radius: 3px; border: 1.5px solid #0d0f17; background: #facc15; }
-.k-ev { background: #22d3ee; }
+.k-lot, .k-ev { width: 14px; height: 12px; border-radius: 3px; border: 1.5px solid rgba(250, 204, 21, .8); background: rgba(250, 204, 21, .33); }
+.k-ev { border-color: rgba(34, 211, 238, .8); background: rgba(34, 211, 238, .33); }
 .k-driven, .k-missed { width: 22px; height: 0; border-top: 4px solid var(--green); border-radius: 2px; }
 .k-missed { border-top: 3px dashed var(--red); }
 .lr-note { flex-basis: 100%; font: 400 13px/1.35 var(--font); color: var(--amber); }
-.lp-status { margin: 6px 10px 0; font: 400 13px/1.4 var(--font); color: var(--t3); }
+.lp-trouble { margin: 8px 10px 4px; font: 400 13px/1.4 var(--font); color: var(--amber); }
 /* the bottom of the map screen (1.19): a message, and the gap sweep's button or its plan */
 .nm-dock {
   position: fixed; z-index: 12; left: calc(var(--sl) + 12px); right: calc(var(--sr) + 12px); bottom: calc(var(--sb) + 10px);
@@ -509,7 +488,6 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 @media (orientation: landscape) and (max-height: 560px) {
   .top { top: calc(var(--st) + 12px); left: calc(var(--sl) + 8px); right: auto; width: min(300px, 40vw); }
   .side { top: calc(var(--st) + 12px); }
-  .maplibregl-ctrl-top-right { top: calc(var(--st) + 206px); }
   .bottom, .dock { left: calc(var(--sl) + 16px); right: auto; width: min(361px, 46vw); }
   /* skip: bottom right, far below pause (the left column has the card, messages and the status line) */
   #btnSkip { position: fixed; z-index: 10; right: calc(var(--sr) + 12px); bottom: calc(var(--sb) + 10px); margin: 0; }

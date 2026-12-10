@@ -8,6 +8,8 @@ export const LOTS_FILES = ['data/tbilisi-lots.json', 'data/batumi-lots.json'];
 // of a degree; a ring is its first corner from the origin, then the steps between corners, not closed.
 // A row is a lot's outline [ev, x0, y0, dx1, dy1, ...], or (Batumi) a lot without an outline [ev, x, y],
 // drawn as a dot, or a lot with a hole [ev, [outline], [hole], ...].
+// Several lots on one outline (the floors of one car park) are all in it, and all but one marked 'again': drawn one over
+// the other, their see-through colours would add up to a solid block (1.24).
 export function lotsToGeoJSON(data) {
   const Q = 1e6, ox = Math.round(data.o[0] * Q), oy = Math.round(data.o[1] * Q);
   const ring = (r, i) => {
@@ -20,11 +22,14 @@ export function lotsToGeoJSON(data) {
     pts.push(pts[0]);
     return pts;
   };
+  const drawn = new Set();
   const features = data.lots.map((row) => {
     const geometry = Array.isArray(row[1]) ? { type: 'Polygon', coordinates: row.slice(1).map((r) => ring(r, 0)) }
       : row.length === 3 ? { type: 'Point', coordinates: [(ox + row[1]) / Q, (oy + row[2]) / Q] }
       : { type: 'Polygon', coordinates: [ring(row, 1)] };
-    return { type: 'Feature', properties: { ev: row[0] }, geometry };
+    const where = String(row.slice(1)), again = drawn.has(where) ? { again: 1 } : {};
+    drawn.add(where);
+    return { type: 'Feature', properties: { ev: row[0], ...again }, geometry };
   });
   return { type: 'FeatureCollection', features };
 }

@@ -11,7 +11,7 @@ import { doneOf, donePct, stopOf } from './done.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.23.0 (10 Dec 2026)';
+const APP_VERSION = '1.24.0 (11 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -68,10 +68,9 @@ function makeRoom() {
 
 // Screens in Georgian only. The voice is a choice (since 1.5.4): the recorded Georgian clips ('ka', the
 // default) or the phone's own English voice ('en'). The older 'voice' setting of 1.3 is not used any more.
-const settings = Object.assign({ showAll: false, muted: false, noteDays: 30, mapCity: null }, store.get(K.settings, {}), { lang: 'ka' });
+const settings = Object.assign({ muted: false, mapCity: null }, store.get(K.settings, {}), { lang: 'ka' });
 settings.layers = { notes: true, lots: true, cov: true, ...(settings.layers || {}) };    // the map's layers (1.17)
 delete settings.voice;
-if (![7, 30, 90].includes(settings.noteDays)) settings.noteDays = 30;      // the notes map's days (1.15)
 if (settings.voiceLang !== 'en') settings.voiceLang = 'ka';
 const saveSettings = () => store.set(K.settings, settings);
 const T = STR.ka;
@@ -136,6 +135,7 @@ async function readDay(text, name = null, sweep = null) {
 }
 // From now on it is the route in hand; persist: after a restart of the app too
 function setDay(d, persist) {
+  dayPickerOpen = false;                               // a route taken: the start screen shows its card, not the list (1.24)
   if (persist) dropOldSweep(d);
   day = d;
   $('toast').hidden = true;                            // a message about the other route, and its undo
@@ -167,43 +167,44 @@ function makeNav(restore = true) {
 
 /* ------------------------------------------------------------------ start screen */
 
-const brandHtml = () => `<header class="brand"><img src="icons/logo.png" alt="STS NAV" width="172" height="99"><p>${T.tagline}</p></header>`;
+const brandHtml = () => '<header class="brand"><img src="icons/logo.png" alt="STS NAV" width="172" height="99"></header>';
+// Under the logo, side by side: the routes, and the map (1.24). idle: while something loads they only keep their place
+const topHtml = (idle = false) => `<nav class="topbtns"${idle ? ' inert' : ''}>
+  <button class="topbtn" ${idle ? '' : 'id="hChooseDay" aria-controls="dayChoices"'} aria-expanded="${dayPickerOpen}">${UI.route}<span>${T.routes}</span></button>
+  <button class="topbtn" ${idle ? '' : 'id="hMap"'}>${UI.map}<span>${T.map}</span></button></nav>`;
 const errHtml = (msg) => (msg ? `<div class="errnote" role="alert"><b>!</b><span>${esc(msg)}</span></div>` : '');
-const loadingHtml = (text) => `<div class="wrap">${brandHtml()}<div class="loading" role="status"><span class="spinner"></span><span>${text}</span></div></div>`;
+// Whose map data it is (the licences ask for it), and the app's version: only here, for the moment the app or a route opens (1.24)
+const CREDITS = '© OpenStreetMap · OpenMapTiles · OpenFreeMap · 2GIS';
+const loadingHtml = (text) => `<div class="wrap">${brandHtml()}${topHtml(true)}<div class="loading" role="status"><span class="spinner"></span><span>${text}</span></div></div>
+  <p class="credits">${T.appName} ${APP_VERSION}<br>${CREDITS}</p>`;
 
 function renderHome(msg = '') {
   if (screen === 'map') leaveMap();
   screen = 'home';
   const h = $('home');
   h.hidden = false; $('navUi').hidden = true;
-  if (!day) dayPickerOpen = true;                    // nothing loaded: the days are the first thing to see
-  const foot = `<p class="credits">${T.about} · ${T.version} ${APP_VERSION}</p>`;
-  const picker = `<section id="dayChoices" ${dayPickerOpen ? '' : 'hidden'}><h1 class="title">${T.chooseDay}</h1>${dayTiles()}</section>`;
-  if (!day) {
-    h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${mapBtn()}${voiceRow()}${phoneRow()}${foot}</div>`;
-  } else {
+  if (!day) dayPickerOpen = true;                    // nothing loaded: the routes are the first thing to see
+  // the route in hand, or in its place the list of the routes
+  const card = () => {
     const r = day.route, sw = day.sweep;
-    h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}
-      <div class="daycard">
+    return `<div class="daycard" id="dayCard" ${dayPickerOpen ? 'hidden' : ''}>
         <div><h2>${esc(day.name)}</h2>
-          <p class="meta">${sw ? `${T.km((r.total / 1000).toFixed(1))} · ${T.gapsN(sw.gaps)}` : T.stats((r.total / 1000).toFixed(1), r.maneuvers.length - 1)}</p>
-          ${sw ? '' : `<p class="meta small">${day.net ? T.matched((r.matched * 100).toFixed(1)) : `<span class="warn">${T.notMatched}</span>`}</p>`}</div>
+          <p class="meta">${T.km((r.total / 1000).toFixed(1))}${sw ? ` · ${T.gapsN(sw.gaps)}` : ''}</p>
+          ${sw || day.net ? '' : `<p class="meta small warn">${T.notMatched}</p>`}</div>
         <canvas class="mini-map" id="miniMap"></canvas>
         <div class="go" id="hGo">${goHtml()}</div>
-        <button class="btn" id="hChooseDay" aria-expanded="${dayPickerOpen}" aria-controls="dayChoices">${T.chooseDay}</button>
-        <button class="btn quiet" id="hOpen">${T.openAnother}</button>
-      </div>
-      ${mapBtn()}${voiceRow()}${phoneRow()}${picker}${foot}</div>`;
-    drawMiniMap($('miniMap'));
-    bindGo();
-    $('hChooseDay').onclick = () => {
-      dayPickerOpen = !dayPickerOpen;
-      $('dayChoices').hidden = !dayPickerOpen;
-      $('hChooseDay').setAttribute('aria-expanded', String(dayPickerOpen));
-      if (dayPickerOpen) $('dayChoices').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
-  }
-  $('hOpen').onclick = () => $('file').click();
+      </div>`;
+  };
+  h.innerHTML = `<div class="wrap">${brandHtml()}${topHtml()}${errHtml(msg)}${day ? card() : ''}
+    <section id="dayChoices" aria-label="${T.routes}" ${dayPickerOpen ? '' : 'hidden'}>${dayTiles()}</section>${voiceRow()}${phoneRow()}</div>`;
+  if (day) { drawMiniMap($('miniMap')); bindGo(); }
+  $('hChooseDay').onclick = () => {
+    if (!day) return;                                  // no route in hand yet to go back to
+    dayPickerOpen = !dayPickerOpen;
+    $('dayChoices').hidden = !dayPickerOpen; $('dayCard').hidden = dayPickerOpen;
+    $('hChooseDay').setAttribute('aria-expanded', String(dayPickerOpen));
+    if (!dayPickerOpen) drawMiniMap($('miniMap'));     // hidden, it had no size to be drawn to
+  };
   $('hMap').onclick = () => openMap();
   bindVoiceRow(h);
   const phone = $('hPhone');
@@ -265,7 +266,7 @@ function goHtml() {
       : `<div class="prog-missed${missed.length ? '' : ' none'}">${text}</div>`;
   }
   const button = (id, at, note) => `<button class="btn${id === 'hStart' && !s.over ? ' primary' : ''}" id="${id}">${
-    at == null ? T.start : all && at < r.total - 30 ? T.continueAt(km(at)) : T.continueNav}${note ? `<small>${note}</small>` : ''}</button>`;
+    at == null ? T.start : T.continueNav}${note ? `<small>${note}</small>` : ''}</button>`;
   const both = s.own != null && s.on != null, note = (at) => (both ? (at === s.on ? T.stopLast : T.stopOwn) : ''), second = s.first === s.on ? s.own : s.on;
   return goShown = `${doneHtml()}${where || mine ? `<div>${where ? `<div class="prog-line">${where}</div>` : ''}${mine}</div>` : ''}${homeSendHtml()}
     ${s.over && s.own == null ? '' : button('hStart', s.first, note(s.first))}${both ? button('hStart2', second, note(second)) : ''}
@@ -426,7 +427,6 @@ async function chooseSurveyDay(number) {
     const text = await loadSurveyDay(number);
     await openDay(text, true, name || T.dayNumber(number));      // the day's own name, not the English one in the file
     rememberDay(number);
-    dayPickerOpen = false;
     renderHome();
   } catch (e) {
     console.error(e);
@@ -481,21 +481,6 @@ function drawMiniMap(cv) {
   }
 }
 
-$('file').addEventListener('change', async (ev) => {
-  const f = ev.target.files && ev.target.files[0];
-  ev.target.value = '';
-  if (!f) return;
-  $('home').innerHTML = loadingHtml(T.loading);
-  try {
-    const text = await f.text();
-    await openDay(text, true);
-    renderHome();
-  } catch (e) {
-    console.error(e);
-    renderHome(e && e.message === 'no-points' ? T.noPoints : T.readError);
-  }
-});
-
 /* ------------------------------------------------------------------ the map */
 
 function ensureMap() {
@@ -508,12 +493,11 @@ function ensureMap() {
     container: 'map', style: STYLE, center: [lon, lat], zoom: day ? 16 : city.zoom,
     attributionControl: false, maxPitch: 60, fadeDuration: 0, pitchWithRotate: false,
   });
-  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right');
   map.on('style.load', nightTheme);                  // before anything is drawn: no flash of the day colours
   let done;
   mapLoaded = new Promise((res) => { done = res; });
   let ready = false;
-  const finish = () => { if (ready) return; ready = true; addRouteLayers(); mapReady = true; calmMap(); setLabelLang(); applyPadding(); foldCredits(); map.once('idle', foldCredits); done(); };
+  const finish = () => { if (ready) return; ready = true; addRouteLayers(); mapReady = true; calmMap(); setLabelLang(); applyPadding(); done(); };
   map.on('load', finish);
   // No internet and no saved map: draw our own street map so navigation still works
   setTimeout(() => { if (!ready) { map.setStyle(blankStyle()); map.once('styledata', () => { addOwnStreets(); finish(); }); } }, 12000);
@@ -577,12 +561,6 @@ function nightTheme() {
   }
 }
 
-// The map credits start folded: a small (i) that opens them
-function foldCredits() {
-  const a = map && map.getContainer().querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show');
-  if (a) { a.classList.remove('maplibregl-compact-show'); a.setAttribute('open', ''); }
-}
-
 function addOwnStreets() {
   const net = day && day.net;
   if (!net) return;
@@ -627,7 +605,7 @@ function addRouteLayers() {
   const zw = (a, b) => ['interpolate', ['exponential', 1.6], ['zoom'], 13, a, 18, b];
   const grad = ['interpolate', ['linear'], ['line-progress'], 0, '#3d7bff', 1, '#8b5cf6'];
   const glow = { 'line-blur': zw(5, 15) };
-  line('all', 'all', '#6c7285', zw(1.5, 5), { paint: { 'line-opacity': 0.55 }, layout: { visibility: settings.showAll ? 'visible' : 'none' } });
+  line('all', 'all', '#6c7285', zw(1.5, 5), { paint: { 'line-opacity': 0.55 }, layout: { visibility: 'none' } });
   line('near-glow', 'near', '#3d7bff', zw(11, 34), { paint: { ...glow, 'line-gradient': grad, 'line-opacity': 0.55 } });
   line('back-glow', 'back', BACK.off, zw(11, 34), { paint: { ...glow, 'line-opacity': 0.5 } });
   addLotLayers(firstLabel);
@@ -660,7 +638,7 @@ function addRouteLayers() {
 // what is still missing: the stretches a drive passed by and no drive has driven since, the same way. The plan of
 // a sweep goes between the two, in violet.
 const COVER = { driven: '#4ade80', missed: '#f87171', edge: '#0d0f17', plan: '#8b7cf6' };
-const COVER_LAYERS = ['cov-case', 'cov-driven', 'cov-missed'], LOT_LAYERS = ['lots-case', 'lots-fill', 'lots-edge', 'lots-dot'];
+const COVER_LAYERS = ['cov-case', 'cov-driven', 'cov-missed'], LOT_LAYERS = ['lots-fill', 'lots-edge', 'lots-dot'];
 function addCoverLayers(before) {
   const empty = { type: 'FeatureCollection', features: [] };
   for (const id of ['cov-driven', 'cov-missed', 'plan', 'planstart']) map.addSource(id, { type: 'geojson', data: empty, tolerance: 0.3 });
@@ -693,21 +671,20 @@ function applyLayers() {
   if (onMap && L.cov) drawCoverage();
 }
 
-// The parking lots, always on: yellow blocks with a dark edge (cyan where the lot has EV chargers), and a
-// yellow dot where Batumi's data has no outline, mostly an underground car park (1.16); under the route line
-// (since 1.19.1, before that over it), the turn arrow and the street names. Both cities are loaded once; nothing
-// changes while driving.
-const LOT = { plain: '#facc15', ev: '#22d3ee', edge: '#0d0f17' };
+// The parking lots, always on: yellow (light blue where the lot has EV chargers), and a dot where Batumi's data has
+// no outline, mostly an underground car park (1.16); under the route line (since 1.19.1, before that over it), the turn
+// arrow and the street names. Since 1.24 see-through, so that the street under a lot still shows: a light fill in a thin
+// clear outline, fainter where the whole town is in view. Both cities are loaded once; nothing changes while driving.
+const LOT = { plain: '#facc15', ev: '#22d3ee' };
 function addLotLayers(before) {
   map.addSource('lots', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 16, tolerance: 0.2, buffer: 64 });
   const color = ['match', ['get', 'ev'], 0, LOT.plain, LOT.ev];
   const zl = (a, b) => ['interpolate', ['linear'], ['zoom'], 13, a, 17, b];
-  const area = ['!=', ['geometry-type'], 'Point'];
-  map.addLayer({ id: 'lots-case', type: 'line', source: 'lots', filter: area, layout: { 'line-join': 'round' }, paint: { 'line-color': LOT.edge, 'line-width': zl(2.5, 4.5) } }, before);
-  map.addLayer({ id: 'lots-fill', type: 'fill', source: 'lots', filter: area, paint: { 'fill-color': color, 'fill-opacity': 0.92 } }, before);
+  const once = ['!', ['has', 'again']], area = ['all', ['!=', ['geometry-type'], 'Point'], once], clear = ['interpolate', ['linear'], ['zoom'], 13, 0.45, 16, 0.8];
+  map.addLayer({ id: 'lots-fill', type: 'fill', source: 'lots', filter: area, paint: { 'fill-color': color, 'fill-opacity': 0.33 } }, before);
   // the lot's own outline keeps a narrow lot at least a couple of pixels wide when the map is tilted
-  map.addLayer({ id: 'lots-edge', type: 'line', source: 'lots', filter: area, layout: { 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': zl(1, 1.5) } }, before);
-  map.addLayer({ id: 'lots-dot', type: 'circle', source: 'lots', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-color': color, 'circle-radius': zl(2.5, 6), 'circle-stroke-color': LOT.edge, 'circle-stroke-width': zl(1, 2) } }, before);
+  map.addLayer({ id: 'lots-edge', type: 'line', source: 'lots', filter: area, layout: { 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': zl(1, 1.5), 'line-opacity': clear } }, before);
+  map.addLayer({ id: 'lots-dot', type: 'circle', source: 'lots', filter: ['all', ['==', ['geometry-type'], 'Point'], once], paint: { 'circle-color': color, 'circle-radius': zl(2.5, 6), 'circle-opacity': clear } }, before);
   if (lots) lots.then((data) => { if (data && map.getSource('lots')) map.getSource('lots').setData(data); });
 }
 
@@ -888,9 +865,6 @@ function stopDriving() {
 
 /* ------------------------------------------------------------------ GPS */
 
-const UA = navigator.userAgent || '';
-const IS_IOS = /iP(hone|ad|od)/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
-const IS_COMPUTER = !IS_IOS && !/Android|Mobile/i.test(UA);
 const GOOD_ACC = 80;                                // metres; rougher fixes are shown but not navigated on
 const gps = { started: 0, lastAt: 0, lastGoodAt: 0, acc: null, err: 0, restartAt: 0, timer: null, problem: null };
 
@@ -950,9 +924,7 @@ function gpsWatchdog() {
 
 function showGpsHelp(kind) {
   gps.problem = kind;
-  const where = IS_COMPUTER ? 'computer' : 'phone';
   $('ghTitle').textContent = kind === 'coarse' ? T.gpsTitle.coarse(T.dist(gps.acc || 0)) : T.gpsTitle[kind];
-  $('ghText').textContent = T.gpsHelp[`${kind}_${where}`];
   $('ghRetry').textContent = T.retry;
   $('ghPractice').textContent = T.practice;
   $('gpsHelp').hidden = false;
@@ -1001,9 +973,8 @@ function onEvent(e) {
   if (e.type === 'off' || e.type === 'start' || e.type === 'resume') { speak(e); beep(1); }
   if (e.type === 'rejoin') { speak(e); toast(T.rejoined); refreshCoverage(true); }
   if (e.type === 'skip') {
-    const fate = skipFate();
-    speak(fate === 'listed' ? e : { type: 'rejoin' });
-    toast(T.skip[fate](T.dist(e.meters)), T.goBack, undoSkip);
+    const fate = skipFate(), all = tellSkip(e.meters, fate, true);
+    speak(fate === 'listed' ? { ...e, meters: all } : { type: 'rejoin' });
     refreshCoverage(true);
   }
   if (e.type === 'lap') { toast(T.lapIs(T.lap(e.lap, nav.lap.laps)), T.menu, openMenu); refreshCoverage(true); }       // worked out from the time
@@ -1032,7 +1003,7 @@ function setCard({ tone = 'violet', tag = '', icon = '', dist = '', instr = '', 
 
 function renderWaiting(msg) {
   setCard({ tone: 'grey', icon: UI.gps, instr: day ? day.name : '', street: msg });
-  $('thenChip').hidden = $('gapChip').hidden = true; $('btnSkip').disabled = true;
+  $('gapChip').hidden = true; $('btnSkip').disabled = true;
 }
 
 // Time left, km left and the time the day ends, from the pace so far: with the stops at lights and in traffic (since
@@ -1084,10 +1055,6 @@ function render(snap, fix, dur) {
     card = { icon: arrowSvg(m.kind, m.a, m.exit), dist: T.dist(snap.next.dist), instr: kindText(m), street: streetText(m) };
   }
   setCard(card);
-  const th = snap.then;
-  const showThen = th && snap.next && snap.mode !== 'done' && th.gap < 120 && snap.next.dist < 450;
-  $('thenChip').hidden = !showThen;
-  if (showThen) { $('thenLabel').textContent = T.then; $('thenIcon').innerHTML = arrowSvg(th.m.kind, th.m.a, th.m.exit); }
   $('btnSkip').disabled = !canSkip(snap);
   renderGapChip(snap);
 
@@ -1155,7 +1122,7 @@ function refreshCoverage(now = false) {
 
 function showWholeDay() {
   if (!mapReady) return;
-  const on = settings.showAll || !!day.sweep;          // a sweep is short: where it goes is always drawn
+  const on = !!day.sweep;                              // a sweep is short: where it goes is drawn; of a day only what is ahead
   map.setLayoutProperty('all', 'visibility', on ? 'visible' : 'none');
   if (on) map.getSource('all').setData(lineData(slice(day.route, day.proj, 0, day.route.total)));
 }
@@ -1181,13 +1148,24 @@ renderMute();
 // A short message at the bottom of the driving screen, or of the map screen (1.19)
 function toast(text, btnText, onBtn) {
   const el = $(screen === 'map' ? 'nmToast' : 'toast'), b = el.querySelector('button');
-  $('toast').hidden = $('nmToast').hidden = true;
+  $('toast').hidden = $('nmToast').hidden = true; skipped = [];
   el.querySelector('span').textContent = text.replace(/(\d) (?=(?:მ|კმ|m|km)(?:[\s:.,]|$))/g, '$1\u00a0');      // "330 მ" stays on one line
   b.hidden = !btnText;
   if (btnText) { b.textContent = btnText; b.onclick = () => { el.hidden = true; onBtn(); }; }
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, btnText ? 15000 : 4000);
+}
+
+// The skips that the message on the screen speaks of: { m, fate, logged, of }. Taps one after the other are one skip to
+// the driver, so it counts up, and each tap on "go back" takes the last one back (1.24). Another message, or none, ends it.
+let skipped = [];
+const tellSkip = (m, fate, logged) => tellSkips([...($('toast').hidden ? [] : skipped.filter((s) => s.of === nav)), { m, fate, logged, of: nav }]);
+function tellSkips(list) {
+  const metres = Math.round(list.reduce((t, s) => t + s.m, 0)), { fate } = list[0], same = list.every((s) => s.fate === fate);
+  toast((!same ? T.skip.listed : fate === 'nothing' ? T.sweepPassed : T.skip[fate])(T.dist(metres)), list.some((s) => s.logged) && T.goBack, undoSkip);
+  skipped = list;
+  return metres;
 }
 
 // Skip the next turn (a closed street): the round button bottom left (bottom right sideways), away from
@@ -1206,18 +1184,21 @@ $('btnSkip').onclick = () => {
   $('btnSkip').disabled = true;           // the next GPS reading brings the new instruction (and the button back)
   if (sim) sim.skipTo(to);                // the practice car leaves it out too, or it would drive the skipped street
   // Between a sweep's gaps nothing goes on the missed list: only the way to the next one changes
-  if (nav.need && !nav.openBetween(from, to)) { nav.skips.length = before; toast(T.sweepPassed(T.dist(to - from))); refreshCoverage(); return; }
-  if (nav.skips.length > before) {
-    const fate = skipFate();
-    if (fate === 'listed') speak({ type: 'skip', meters: Math.round(to - from) });
-    toast(T.skip[fate](T.dist(to - from)), T.goBack, undoSkip);
-  } else toast(T.skip.passed(T.dist(to - from)));      // a few metres
+  const nothing = nav.need && !nav.openBetween(from, to);
+  if (nothing) nav.skips.length = before;
+  const logged = nav.skips.length > before, fate = nothing ? 'nothing' : logged ? skipFate() : 'passed';       // passed: a few metres
+  const meters = tellSkip(to - from, fate, logged);
+  if (fate === 'listed') speak({ type: 'skip', meters });
   refreshCoverage();
 };
 function undoSkip() {
+  const left = skipped;
+  skipped = [];
   if (!nav || !nav.undoSkip()) return;
+  while (left.length && !left.pop().logged);           // (with the few metres after it, which have no way back of their own)
   if (sim) sim.mode = 'follow';
   rerender(nav.snapshot()); refreshCoverage();
+  if (left.some((s) => s.logged)) tellSkips(left);
 }
 // What became of the stretch just skipped: on the missed list; or not, when the route passes it again later or it
 // has been driven already (1.19)
@@ -1250,7 +1231,7 @@ function pauseNav() {
   speak({ type: 'paused' });
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   setCard({ tone: 'grey', tag: T.tagPaused, icon: UI.pause, instr: day.name, street: T.pausedTitle });
-  $('thenChip').hidden = $('gapChip').hidden = true; $('btnSkip').disabled = true;
+  $('gapChip').hidden = true; $('btnSkip').disabled = true;
   $('pcText').textContent = T.pausedText; $('pcResume').textContent = T.resumeNav;
   setLine('man', []); setHead(null);
   renderGpsChip();
@@ -1355,14 +1336,10 @@ function openMenu() {
     <h3>${T.missedTitle}</h3>
     ${missed.length ? `<ul class="missed-list">${missed.map((g, i) => `<li><b>${i + 1}.</b> ${T.missedAt((g.a / 1000).toFixed(2), T.dist(g.left))}</li>`).join('')}</ul>` : `<div class="note">${nav.need ? T.sweepDoneAll : T.missedNone}</div>`}
     ${over ? '' : sweepItem}
-    <button class="item" id="mShareMissed" ${missed.length ? '' : 'disabled'}>${T.shareMissed}</button>
-    <button class="item" id="mShareTrack">${T.shareTrack}</button>
-    ${day.sweep ? '' : `<button class="item" id="mAll">${settings.showAll ? '✓ ' : ''}${T.showAll}</button>`}
     ${voiceRow()}
     <button class="item" id="mSim">${sim ? T.stopSim : T.simulate}</button>
     ${sim ? '' : `${rep ? `<div class="note" data-report>${esc(rep)}</div>` : ''}<button class="item" id="mFinish">${T.finishDay}</button>`}
-    <button class="item danger" id="mEnd">${T.endNav}</button>
-    <button class="item" id="mClose">${T.close}</button>`;
+    <button class="item danger" id="mEnd">${T.endNav}</button>`;
   showSheet();
   if (paused) $('mResume').onclick = () => { closeMenu(); resumeNav(); };
   else $('mPause').onclick = () => { closeMenu(); pauseNav(); };
@@ -1372,7 +1349,7 @@ function openMenu() {
     closeMenu();
     if (moved != null && moved > 10) {
       const fate = skipFate();
-      toast((nav.need && !nav.openBetween(from, from + moved) ? T.sweepPassed : fate === 'listed' ? T.jumped : T.skip[fate])(T.dist(moved)));
+      toast((nav.need && !nav.openBetween(from, from + moved) ? T.sweepPassed : T.skip[fate])(T.dist(moved)));
     }
     refreshCoverage(true);
   };
@@ -1389,13 +1366,9 @@ function openMenu() {
   }
   if ($('mSweep')) $('mSweep').onclick = () => planDay('menu', nav);
   if ($('mBackDay')) $('mBackDay').onclick = () => { closeMenu(); leaveSweep(true); };
-  $('mShareMissed').onclick = () => shareGpx(missedGpx(missedNow()), 'missed');
-  $('mShareTrack').onclick = () => shareGpx(trackGpx(), 'driven');
-  if ($('mAll')) $('mAll').onclick = () => { settings.showAll = !settings.showAll; saveSettings(); showWholeDay(); openMenu(); };
   bindVoiceRow(sh);
   $('mSim').onclick = () => { closeMenu(); if (paused) setPaused(false); if (sim) stopSim(true); else startSim(); };
   $('mEnd').onclick = () => { closeMenu(); stopNav(); };
-  $('mClose').onclick = () => closeMenu();
   sh.querySelectorAll('[data-note]').forEach((b) => {
     b.onclick = () => { const n = notes.byId(b.dataset.note); closeMenu(); if (n) { openPanel('view', n); flyToNote(n); } };
   });
@@ -1646,11 +1619,8 @@ function nearOthers() {
   return [...notes.all.filter((n) => n.rh !== day.hash && !n.sim && !n.pending), ...notes.others]
     .filter((n) => n.t >= from && passesOf(n).length);
 }
-// The map screen's notes: every note of the chosen days, this phone's and every other phone's
-function mapNotes() {
-  const from = Date.now() - settings.noteDays * 864e5;
-  return [...notes.all.filter((n) => !n.sim && !n.pending), ...notes.others].filter((n) => n.t >= from);
-}
+// The map screen's notes: every note there is (until 1.24 those of the last 7, 30 or 90 days), this phone's and every other phone's
+const mapNotes = () => [...notes.all.filter((n) => !n.sim && !n.pending), ...notes.others];
 // The pins: driving, this route's notes and the notes along it from elsewhere; on the map screen, its notes
 function renderPins() {
   if (!mapReady) return;
@@ -1942,7 +1912,7 @@ notes.subscribe(() => {
   document.querySelectorAll('[data-send]').forEach((el) => { el.className = 'sendline ' + l.cls; el.textContent = l.text; });
   document.querySelectorAll('[data-report]').forEach((el) => { el.textContent = rep; el.hidden = !rep; });
   if ($('mSendNow')) $('mSendNow').hidden = !(s.notes + s.reports);
-  if (screen === 'map') { renderPins(); drawCoverage(); renderMapBar(); renderLayers(); if (nm.fitted !== true) fitMap(false); renderDock(); }
+  if (screen === 'map') { renderPins(); drawCoverage(); renderLayers(); if (nm.fitted !== true) fitMap(false); renderDock(); }
   else if (screen === 'nav') renderPins();               // other phones' notes, read again
   else showDone();
 });
@@ -1977,11 +1947,6 @@ setInterval(() => {
   if (screen !== 'home') refreshShared();
   refreshCover();
 }, 30000);
-
-// On the start screen: a card of its own, not one more grey button
-const mapBtn = () => `<button class="mapbtn" id="hMap"><span class="mb-icon">${UI.map}</span>
-  <span class="mb-text"><span class="mb-title">${T.map}</span><span class="mb-sub">${[notes.configured ? T.layNotes : '', T.layLots, T.layCov].filter(Boolean).join(' · ')}</span></span>
-  <span class="mb-go">${UI.chev}</span></button>`;
 
 // The city the map screen opens on: the one last looked at there, else the loaded day's, else Tbilisi
 function mapCity() {
@@ -2076,7 +2041,7 @@ function fitTo(points, glide) {
   map.fitBounds(b, { bearing: 0, pitch: 0, duration: glide ? 700 : 0, padding: { top: 28, bottom: 24, left: 28, right: 28 }, maxZoom: 16.5 });
 }
 
-// The city under the middle of the map: its button lit and its numbers in the bar, and the map opens there
+// The city under the middle of the map: its button lit, its numbers in the layers card, and the map opens there
 // next time
 function followCity() {
   const c = map.getCenter(), city = cityAt(c.lng, c.lat);
@@ -2114,45 +2079,34 @@ function cityLots(city) {
         if (c) counts[c.id] = (counts[c.id] || 0) + 1;
       }
       lotCounts = counts;
-      renderMapBar(); renderLayers();
+      renderLayers();
     });
   }
   return lotCounts ? lotCounts[city.id] || 0 : null;
 }
 const kmText = (km) => (km < 10 ? km.toFixed(1) : String(Math.round(km)));
 
-// How fresh the shared copies are, or why they aren't
-function mapStatus() {
+// Why the shared copies aren't fresh, when they aren't (when they are, nothing is said: 1.24)
+function mapTrouble() {
   if (!notes.configured) return '';
   const L = settings.layers, s = notes.sharedState(), cs = notes.coverState();
-  const reads = [L.notes && s, L.cov && cs].filter(Boolean);
-  if (!reads.length) return '';
-  if (reads.some((r) => r.busy)) return T.nmLoading;
-  const at = Math.max(...reads.map((r) => r.at || 0)), fresh = at ? T.nmUpdated(whenText(at)) : '';
-  if (reads.some((r) => r.err === 'net')) return [T.nmOffline, fresh].filter(Boolean).join(' · ');
+  if ((L.notes && s.err === 'net') || (L.cov && cs.err === 'net')) return T.nmOffline;
   if (L.notes && s.err) return T.nmError;
-  if (L.cov && cs.err && !cs.missing) return T.covError;
-  return fresh;
+  return L.cov && cs.err && !cs.missing ? T.covError : '';
 }
 
-// The bar: what the shown layers hold in the city in view, and the city buttons
+// The city buttons: the city in view is lit
 function renderMapBar() {
   if (screen !== 'map') return;
-  const L = settings.layers, city = viewCity(), parts = [];
-  if (L.notes && notes.configured) parts.push(T.nmCount(cityNotes(city).length));
-  if (L.cov) { const km = cityKm(city); parts.push(km >= 0.05 ? T.covKm(kmText(km)) : T.covNone); }
-  if (L.lots) { const n = cityLots(city); if (n != null) parts.push(T.lotsCount(T.num(n))); }
-  const s = notes.sharedState(), cs = notes.coverState();
-  const busy = (L.notes && s.busy) || (L.cov && cs.busy), off = (L.notes && s.err === 'net') || (L.cov && cs.err === 'net');
-  if (busy) parts.push(T.nmLoading); else if (off) parts.push(T.nmOffline);
-  $('nmSub').textContent = parts.length ? parts.join(' · ') : T.layersOff;
+  const city = viewCity();
   $('nmCity').querySelectorAll('button').forEach((b) => {
     const on = b.dataset.city === city.id;
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
   });
 }
 
-// The layers card: each layer switched on or off with one tap anywhere on its row, its key, and its numbers
+// The layers card: each layer switched on or off with one tap anywhere on its row, its key, and its numbers. A tap on the
+// map or on its button closes it.
 function renderLayers() {
   const el = $('nmPanel');
   if (!nm.layersOpen || screen !== 'map') return;
@@ -2163,16 +2117,13 @@ function renderLayers() {
       <span class="lr-icon lr-${id}">${icon}</span>
       <span class="lr-text"><span class="lr-name">${name}</span><span class="lr-detail">${esc(detail)}</span></span>
       <span class="switch" aria-hidden="true"><i></i></span></button>
-    ${L[id] ? `<div class="lr-extra">${extra}</div>` : ''}</div>`;
-  const days = `<div class="seg3 nm-days">${[7, 30, 90].map((d) => `<button data-days="${d}" class="${d === settings.noteDays ? 'on' : ''}" aria-pressed="${d === settings.noteDays}">${T.nmDays(d)}</button>`).join('')}</div>`;
-  const lotsN = cityLots(city), km = cityKm(city), status = mapStatus();
-  el.innerHTML = `<div class="lp-head"><h2 class="lp-title" id="nmPanelTitle">${T.layers}</h2>
-      <button class="lp-close" id="nmPanelClose" aria-label="${T.close}">${UI.close}</button></div>
-    ${notes.configured ? row('notes', UI.note, T.layNotes, `${T.nmCount(cityNotes(city).length)} · ${T.nmDays(settings.noteDays)}`, days) : ''}
+    ${L[id] && extra ? `<div class="lr-extra">${extra}</div>` : ''}</div>`;
+  const lotsN = cityLots(city), km = cityKm(city), trouble = mapTrouble();
+  el.innerHTML = `${notes.configured ? row('notes', UI.note, T.layNotes, T.nmCount(cityNotes(city).length), '') : ''}
     ${row('lots', UI.lot, T.layLots, lotsN == null ? T.nmLoading : T.lotsCount(T.num(lotsN)), key('k-lot', T.lotPlain) + key('k-ev', T.lotEv))}
     ${row('cov', UI.cov, T.layCov, km >= 0.05 ? T.covKm(kmText(km)) : T.covNone,
     key('k-driven', T.covDriven) + key('k-missed', T.covMissed) + (!notes.configured || cs.missing ? `<span class="lr-note">${T.covMine}</span>` : ''))}
-    ${status ? `<p class="lp-status">${esc(status)}</p>` : ''}`;
+    ${trouble ? `<p class="lp-trouble">${esc(trouble)}</p>` : ''}`;
 }
 function showLayers(on) {
   on = !!on && screen === 'map';
@@ -2190,14 +2141,8 @@ function showLayers(on) {
 function toggleLayer(id) {
   settings.layers[id] = !settings.layers[id]; saveSettings();
   if (id === 'notes' && !settings.layers.notes) closePanel();
-  applyLayers(); renderPins(); renderMapBar(); renderLayers(); renderDock();
+  applyLayers(); renderPins(); renderLayers(); renderDock();
   if (id === 'cov' && settings.layers.cov) refreshCover(true, !notes.coverState().at);
-}
-function setNoteDays(days) {
-  if (days === settings.noteDays) return;
-  settings.noteDays = days; saveSettings();
-  closePanel();
-  renderPins(); renderMapBar(); renderLayers();
 }
 
 $('nmTitle').textContent = T.map;
@@ -2205,14 +2150,12 @@ $('nmBack').innerHTML = UI.back;
 $('nmBack').setAttribute('aria-label', T.back);
 $('nmBack').onclick = () => closeMap();
 $('nmLayersBtn').innerHTML = UI.layers;
-$('nmLayersBtn').setAttribute('aria-label', T.layers);
+$('nmLayersBtn').setAttribute('aria-label', T.layers); $('nmPanel').setAttribute('aria-label', T.layers);
 $('nmLayersBtn').onclick = () => showLayers(!nm.layersOpen);
 $('nmPanel').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.layer) toggleLayer(b.dataset.layer);
-  else if (b.dataset.days) setNoteDays(Number(b.dataset.days));
-  else if (b.id === 'nmPanelClose') showLayers(false);
 };
 $('nmCity').innerHTML = NETS.map((c) => `<button data-city="${c.id}">${T.city[c.id]}</button>`).join('');
 $('nmCity').querySelectorAll('button').forEach((b) => { b.onclick = () => chooseCity(b.dataset.city); });
@@ -2616,8 +2559,7 @@ function renderGapChip(snap) {
 function phoneRow() {
   if (!notes.configured) return '';
   return `<div class="phonerow"><label for="hPhone">${T.phoneName}</label>
-    <input id="hPhone" type="text" maxlength="60" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="${esc(T.phonePh)}" value="${esc(notes.phone)}">
-    <p>${T.phoneHint}</p></div>`;
+    <input id="hPhone" type="text" maxlength="60" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="${esc(T.phonePh)}" value="${esc(notes.phone)}"></div>`;
 }
 
 // The day's report: the numbers, the driven track and the missed stretches. Sent by itself when the route is
@@ -2649,7 +2591,7 @@ $('btnNote').onclick = () => startNote();
 $('soon').setAttribute('aria-label', T.noteAhead);
 $('soon').onclick = () => { if (soonNote && !rec) openPanel('view', soonNote, true); };
 
-/* ------------------------------------------------------------------ files to send back */
+/* ------------------------------------------------------------------ files that go with the day's report */
 
 const gpxHead = (name) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Survey Navigator" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name><time>${new Date().toISOString()}</time></metadata>\n`;
 
@@ -2670,20 +2612,6 @@ function trackGpx() {
     out += `<trkpt lat="${la}" lon="${lo}"><time>${new Date(t * 1000).toISOString()}</time><hdop>${(acc / 5).toFixed(1)}</hdop>${sp != null ? `<extensions><speed>${sp}</speed>${hd != null ? `<course>${hd}</course>` : ''}</extensions>` : ''}</trkpt>\n`;
   }
   return out + '</trkseg></trk>\n</gpx>\n';
-}
-
-async function shareGpx(text, kind) {
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-  const base = (day.name || 'route').replace(/[^\w\-]+/g, '_').slice(0, 40);
-  const name = `${base}_${kind}_${stamp}.gpx`;
-  const file = new File([text], name, { type: 'application/gpx+xml' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
-  } catch (e) { if (e && e.name === 'AbortError') return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
 /* ------------------------------------------------------------------ saving progress on this phone */
@@ -2937,7 +2865,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   document.documentElement.lang = settings.lang;
   const saved = store.get(K.route, null);
   if (saved && saved.text) {
-    $('home').innerHTML = `<div class="wrap"><div class="card"><span class="spinner"></span>${T.loadingMap}</div></div>`;
+    $('home').innerHTML = loadingHtml(T.loadingMap);
     try { await openDay(saved.text, false, saved.name, saved.sweep || null); } catch (e) { console.error(e); day = null; }
   }
   renderHome();
@@ -2946,6 +2874,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 // For the automated checks: drive the app without touching it
 window.__sn = {
+  version: APP_VERSION,
   openText: async (text) => { await openDay(text, true); renderHome(); },
   start: (opts = {}) => startNav(opts),
   sim: (mult = 4) => { simMult = mult; startSim(); },

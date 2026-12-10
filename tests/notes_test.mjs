@@ -231,6 +231,9 @@ const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km:
   await a.box.fetchShared();
   check(a.box.sharedState().count > 0 && !a.box.others.some((x) => x.id === n.id) && !a.box.sharedById(n.id),
     'the phone that made a note keeps showing its own copy, not the one read back');
+  const old = { ...api.state.notes.get(n.id), id: '00000000-0000-4000-8000-000000000400', created_at: new Date(Date.now() - 400 * 864e5).toISOString() };
+  api.state.notes.set(old.id, old); await b.box.fetchShared();
+  check(b.box.others.some((x) => x.id === old.id), 'a note of 400 days ago is read back too (1.24)'); api.state.notes.delete(old.id);
 
   const later = a.box.add({ ...ROUTE, ...PLACE, km: 31 });
   await a.box.finish(later.id, {});

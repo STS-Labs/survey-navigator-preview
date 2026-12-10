@@ -78,6 +78,7 @@ export const UI = {
   mic: ui('<rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
   stop: ui('<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>'),
   playSm: ui('<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>'),
+  route: ui('<circle cx="6" cy="18.6" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="5.4" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.8 18.6h7.6a3.3 3.3 0 000-6.6H7.6a3.3 3.3 0 010-6.6h7.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),      // the routes (1.24)
   // the map and its layers (1.17)
   map: ui('<path d="M3.5 6.3L9 4.1l6 2.2 5.5-2.2v13.6L15 19.9l-6-2.2-5.5 2.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 4.1v13.6M15 6.3v13.6" stroke="currentColor" stroke-width="2"/>'),
   layers: ui('<path d="M12 3.6l8.6 4.6L12 12.8 3.4 8.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M4.6 12.2L12 16.2l7.4-4M4.6 16.1L12 20.1l7.4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),

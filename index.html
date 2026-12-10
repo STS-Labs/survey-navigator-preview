@@ -38,13 +38,11 @@
         </div>
       </div>
       <div class="pills">
-        <div id="thenChip" class="pill glass then" hidden><span id="thenLabel"></span><span class="then-icon" id="thenIcon"></span></div>
         <button id="gapChip" class="pill glass gapchip" hidden><i aria-hidden="true"></i><span id="gapText"></span></button>
       </div>
       <button id="soon" class="soon glass" hidden><span class="sp" id="soonPin"></span><span class="lbl" id="soonLbl"></span><span class="more" id="soonMore" hidden></span><b id="soonDist"></b></button>
       <div id="gpsHelp" class="glass gpshelp" hidden>
         <div class="gh-head"><span class="gh-icon" id="ghIcon"></span><div class="gh-title" id="ghTitle"></div></div>
-        <div class="gh-text" id="ghText"></div>
         <div class="gh-btns"><button id="ghRetry" class="btn primary"></button><button id="ghPractice" class="btn"></button></div>
       </div>
       <div id="pauseCard" class="glass pausecard" hidden>
@@ -88,12 +86,12 @@
     <div class="nm-bar glass" id="nmBar">
       <button id="nmBack" class="nm-back" aria-label="Back"></button>
       <div class="nm-tt">
-        <h1 class="nm-title" id="nmTitle"></h1><div class="nm-sub" id="nmSub" aria-live="polite"></div>
+        <h1 class="nm-title" id="nmTitle"></h1>
         <div class="seg2 nm-city" id="nmCity" role="group"></div>
       </div>
       <button id="nmLayersBtn" class="nm-back nm-layers-btn" aria-label="Layers" aria-expanded="false" aria-controls="nmPanel"></button>
     </div>
-    <div class="nm-panel glass" id="nmPanel" role="dialog" aria-labelledby="nmPanelTitle" hidden></div>
+    <div class="nm-panel glass" id="nmPanel" role="dialog" aria-label="Layers" hidden></div>
     <div class="nm-dock" id="nmDock">
       <div id="nmToast" class="glass toast" role="status" hidden><span></span><button hidden></button></div>
       <div id="nmSweep" hidden></div>
@@ -107,6 +105,5 @@
   <div id="sheetBack" class="sheet-back" hidden></div>
   <div id="sheet" class="sheet" hidden></div>
 
-  <input id="file" type="file" hidden>
 </body>
 </html>

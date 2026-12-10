@@ -11,10 +11,10 @@ turn is missed, and keeps a record of what was really driven.
 ## For the driver
 
 1. Open the app's web address in Safari, then Share → Add to Home Screen.
-2. Open the app: the days are shown straight away as tiles with their length (and how much of each is driven, below).
-   Tap the day (now **ბათუმი 1** to **ბათუმი 13**, **Turnover ტესტი** and **Turnover 6.5 კმ**; the Tbilisi days are hidden, see `js/days.js`);
-   its GPX loads.
-   Another route can still be opened from a file (**მარშრუტის ფაილის გახსნა (GPX)**).
+2. Open the app: the first time, the routes are shown as tiles with their length (and how much of each is driven, below).
+   Tap one (now **ბათუმი 1** to **ბათუმი 13**, **Turnover ტესტი** and **Turnover 6.5 კმ**; the Tbilisi days are hidden, see `js/days.js`);
+   its card opens. Later the app starts on the card of the route last chosen. Above the card, **მარშრუტები** puts the list of
+   routes in its place (and the card back), and **რუკა** opens the map. A GPX file can't be opened by hand any more (1.24).
 3. Mount the phone, connect the charger, tap **ნავიგაციის დაწყება** (start navigation).
    iPhone setting: Display & Brightness → Auto-Lock → Never.
 
@@ -40,32 +40,32 @@ column of round buttons: menu, sound and pause (while paused it turns violet wit
 continue). **Skip** (⏭) sits on its own in the bottom-left corner (bottom right when the phone is
 sideways), away from the other buttons so that it is not tapped by accident; a message on the screen
 pushes it up. It skips the next turn when the street is closed: the stretch goes on the missed list, the
-voice says so and the message offers the way back. If the route passes there again later, or a sweep or another
-route has driven it already, it does not go on the list and the message says that instead (1.19). Skip works whenever the app is leading the car
+voice says so and the message (**გამოვტოვეთ 160 მ**) offers the way back. Taps one after the other count up in that one message, and each
+tap on **უკან დაბრუნება** takes the last one back (1.24). If the route passes there again later, or a sweep or another
+route has driven it already, it does not go on the list and the message says so (1.19). Skip works whenever the app is leading the car
 somewhere (the route, the way back to it, the way to the start or to where the drive stopped); it is grey
 while waiting for GPS, while paused and on the last stretch. At the bottom a slim line with the time
 left (green), km left and the time the day ends (violet), a GPS dot (green good, amber rough, red poor,
-grey none) and the progress line (red marks = missed stretches). Under the card: **შემდეგ** (the turn
-right after this one). The card is orange with a tag after leaving the route, blue on the way to the
+grey none) and the progress line (red marks = missed stretches). The card is orange with a tag after leaving the route, blue on the way to the
 start, back to where the drive stopped or to the route after a skip (**მარშრუტისკენ**), grey while
 waiting for GPS or paused.
 
 On the map: **blue to violet** = the next 320 m, dimmer violet = the road after that, white arrow = the next
 turn, **orange** = the way back after a missed turn (**blue** on the way to the start or to where the drive
 stopped), **red dashes** = stretches missed so far (on a gap sweep: what is still to drive, on the right of the
-street, green once driven). **Yellow blocks** = the parking lots (**cyan** where the lot has EV chargers): in Tbilisi
+street, green once driven). **Yellow areas** = the parking lots (**light blue** where the lot has EV chargers): in Tbilisi
 all 3,259 lots of the survey, in Batumi the 1,103 car parks 2GIS has mapped (a **yellow dot** where 2GIS has
 no outline, mostly an underground car park), always shown, drawn where they really are so the driver sees on which
-side of the street each lot is. The route line goes over them, so a lot as wide as its street never hides where to
-drive. The map can be moved and zoomed with the fingers at any
+side of the street each lot is. They are see-through, with a thin outline, so that the street shows under them (1.24),
+and the route line goes over them. The map can be moved and zoomed with the fingers at any
 time; the violet re-centre button (bottom right, shown only while the map is moved away) brings it back to
 the car, and it also comes back by itself after 20 seconds.
 
 Menu: pause navigation (a break: GPS off, nothing recorded; continue when ready), continue from where I am,
 go back one turn, the day's notes (below), the missed list, **გამოტოვებულების გავლა** (sweep the gaps, below),
-send missed stretches / the driven track as GPX,
-the whole day on the map, practice drive (simulation), finish the day and send the report, stop. The menu
-closes with a tap above it, its Close button, or by pulling it down (a short pull springs back).
+practice drive (simulation), finish the day and send the report, stop. The menu
+closes with a tap above it or by pulling it down (a short pull springs back). Nothing has to be sent by hand: the driven and
+missed streets go to the database by themselves, the GPS track with the day's report.
 
 ## The progress line (1.21)
 
@@ -107,13 +107,13 @@ The same on every phone. Not where a car is along the route: that is the progres
   the background. This phone's drives count at once. Without internet the last copy is
   shown, and a phone that has never read the database shows no percentage rather than 0%.
 - **The Turnover loops** don't have it: in the database one lap looks like another. Their tiles show how far this phone is, in
-  violet, as every tile did before 1.23. Nor do files opened by hand, or the Tbilisi days (driven before the database had the drives).
+  violet, as every tile did before 1.23. Nor do the Tbilisi days (driven before the database had the drives).
 - A day added to `js/days.js` gets its percentage by itself. When a day's file is replaced under the same name, the streets already
   driven that are still in it stay counted.
 
 ## Going on where the last drive stopped (1.23)
 
-On a Batumi day the first button says where it goes on: **გაგრძელება 17.1 კმ-დან**, with a white dot there on the small map.
+On a Batumi day **გაგრძელება** goes on from the white dot on the small map (until 1.24 the button said the kilometre too).
 That is where the car that has come furthest was last driving the route, on whichever phone. So it works on another phone too,
 and on one that has lost its progress. The app leads to that place, and the route goes on from there.
 
@@ -132,7 +132,7 @@ and on one that has lost its progress. The app leads to that place, and the rout
 - **How other phones know:** each drive in the database says where its car last was (`supabase/README.md`). For drives made before
   1.23 it is worked out from their lines: the first place on the route that is neither driven nor on the missed list. Without
   internet the last copy is used.
-- **The Turnover loops**, files opened by hand and the Tbilisi days go on from this phone's own progress only, as before.
+- **The Turnover loops** and the Tbilisi days go on from this phone's own progress only, as before.
 
 ## Driver notes
 
@@ -151,14 +151,14 @@ the type, and searches all notes in Supabase (see `supabase/README.md`).
   closes when the car moves off, keeping what was typed.
 - Coming back to a note's spot later in the day (another pass of the same street), a pink chip under the
   turn card shows the note's type and how far it is, with one soft chime. A tap plays the note.
-- **ამ ტელეფონის სახელი** on the start screen (e.g. "მანქანა 2") goes with every note and report, so that
+- **სახელი** (the phone's name) on the start screen (e.g. "მანქანა 2") goes with every note and report, so that
   the office knows which car it came from.
 - Notes made on a practice drive are never sent, and go when the practice ends.
 
-Every phone's notes (1.15). Each phone also reads back what the other phones sent (the last 90 days), so
-that every car sees every note:
+Every phone's notes (1.15). Each phone also reads back what the other phones sent, so that every car sees
+every note:
 
-- **რუკა** (the map; until 1.17 the notes map) is the violet card on the start screen. It opens the map
+- **რუკა** (the map; until 1.17 the notes map) is at the top of the start screen, next to **მარშრუტები**. It opens the map
   without a route, with every note on it (below), the parking lots and the coverage (next section). A tap
   on a pin opens the note to read and listen to: its type, the phone that made it, when, the route, km and
   street. Notes are changed only while driving their route, on the phone that made them. The arrow goes back.
@@ -167,8 +167,8 @@ that every car sees every note:
   from everyone's map at once, so that needs the internet. Nothing is lost: the database keeps a deleted note,
   with the phone that deleted it, and the office can bring it back (`supabase/README.md`). Other phones' notes
   can be deleted once the database has its 1.19 update; until then the card says so.
-- The notes on the map are those of the last 7, 30 (the first choice) or 90 days (chosen in the layers card),
-  this phone's in pink, other phones' in a lighter pink, those the office marked done fainter.
+- The map shows every note there is, however old (1.24; the newest 2,000, should there ever be more), this phone's
+  in pink, other phones' in a lighter pink, those the office marked done fainter.
 - While driving, other phones' notes along the route (from the last 30 days) are lighter pins, and come up
   under the turn card like the phone's own, but not those marked done. A tap plays the note's voice.
 - The notes are read when the app opens, when the map opens, and every 3 minutes while driving or on the
@@ -180,9 +180,11 @@ that every car sees every note:
 
 The map (1.17). Everything on one map, each a layer:
 
-- **Layers.** The button at the top right opens the layers card: **შენიშვნები** (notes, with their days),
-  **ავტოსადგომები** (the parking lots: yellow, cyan with EV chargers) and **დაფარვა** (coverage). One tap
-  anywhere on a row switches it on or off; the choice is kept on the phone. While driving, the lots are
+- **Layers.** The button at the top right opens the layers card: **შენიშვნები** (notes), **ავტოსადგომები** (the
+  parking lots: yellow, light blue with EV chargers) and **დაფარვა** (coverage), each with what it holds in the city in
+  view: the notes, the lots, and the km driven (a street driven twice, or both ways, counts once). One tap
+  anywhere on a row switches it on or off; the choice is kept on the phone. A tap on the map or on the button closes
+  the card. Only when the notes or the coverage could not be read does it say so. While driving, the lots are
   always shown and the coverage never, whatever the map screen's choice.
 - **Coverage.** Green: the stretches of a route a phone has driven; dashed red: the stretches a drive passed
   by and no drive has driven since. Every phone's drives together. Since 1.19 each drive lies on its own side
@@ -193,9 +195,7 @@ The map (1.17). Everything on one map, each a layer:
   the start or home is never in it. Days driven before 1.17 are worked out once from the phone's saved
   progress. Without the database (or before its coverage part is set up, `supabase/README.md`) a phone
   shows its own drives only, and says so in the layers card.
-- **The bar** shows what the shown layers hold in the city in view: the notes, the km driven (a street
-  driven twice, or both ways, counts once) and the lots; **თბილისი** / **ბათუმი** go to that city. The map
-  opens on the city last looked at.
+- **თბილისი** / **ბათუმი** at the top go to that city. The map opens on the city last looked at.
 
 Sending. Each note goes out 16 seconds after its last change (so that an undo never reaches the office),
 voice clip first. Without a connection it waits: 15 seconds, then less often, up to every 5 minutes, and at
@@ -284,7 +284,8 @@ python3 -I tools/build_batumi_lots.py /tmp/batumi-lots/batumi_parking_2gis_2026-
 
 Batumi's lots are Data's export of 2GIS (Places API, 30 Nov 2026; on Drop, 8 Dec 2026): 983 outlines (three
 with a building cut out) and 120 lots 2GIS knows only as a point, drawn as dots; the 26 bicycle parkings are
-left out. Cyan where 2GIS lists EV charging spaces or the lot is for electric cars only (5 lots). Same
+left out. Light blue where 2GIS lists EV charging spaces or the lot is for electric cars only (5 lots). Six outlines
+hold more than one lot (the floors of a car park, one of them five): all are counted, and the outline is drawn once. Same
 format as Tbilisi's, every corner to 0.1 m (58 KB, 24 KB compressed). The app loads both cities' lots.
 
 ## Rebuilding the street data
@@ -361,3 +362,5 @@ Street data © OpenStreetMap contributors, available under the Open Database Lic
 Batumi parking lots © 2GIS (2GIS Places API, downloaded 30 Nov 2026).
 Map tiles: OpenFreeMap, OpenMapTiles. Map library: MapLibre GL JS (BSD-3-Clause, `vendor/`).
 Fonts: Inter and Noto Sans Georgian (SIL Open Font License 1.1, `fonts/`).
+In the app, whose map data it is and the version number stand on the loading screen, as the app or a route opens (1.24; before,
+at the end of the start screen and behind an (i) on the map). OpenStreetMap's licence asks for that line: keep it somewhere.
