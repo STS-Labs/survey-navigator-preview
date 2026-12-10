@@ -55,7 +55,9 @@ turn, **orange** = the way back after a missed turn (**blue** on the way to the 
 stopped), **red dashes** = stretches missed so far (on a gap sweep: what is still to drive, on the right of the
 street, green once driven). **Yellow blocks** = the parking lots (**cyan** where the lot has EV chargers): in Tbilisi
 all 3,259 lots of the survey, in Batumi the 1,103 car parks 2GIS has mapped (a **yellow dot** where 2GIS has
-no outline, mostly an underground car park), always shown, drawn where they really are so the driver sees on which side of the street each lot is. The map can be moved and zoomed with the fingers at any
+no outline, mostly an underground car park), always shown, drawn where they really are so the driver sees on which
+side of the street each lot is. The route line goes over them, so a lot as wide as its street never hides where to
+drive. The map can be moved and zoomed with the fingers at any
 time; the violet re-centre button (bottom right, shown only while the map is moved away) brings it back to
 the car, and it also comes back by itself after 20 seconds.
 

@@ -10,7 +10,7 @@ import { openGaps, planSweep, MIN_GAP } from './sweep.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.19.0 (10 Dec 2026)';
+const APP_VERSION = '1.19.1 (10 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -459,11 +459,14 @@ function addRouteLayers() {
   const grad = ['interpolate', ['linear'], ['line-progress'], 0, '#3d7bff', 1, '#8b5cf6'];
   const glow = { 'line-blur': zw(5, 15) };
   line('all', 'all', '#6c7285', zw(1.5, 5), { paint: { 'line-opacity': 0.55 }, layout: { visibility: settings.showAll ? 'visible' : 'none' } });
-  line('missed', 'missed', '#f87171', zw(3, 9), { paint: { 'line-dasharray': [1.2, 1.2], 'line-opacity': 0.9 } });
-  line('far', 'far', '#5b5fd9', zw(2.5, 9), { paint: { 'line-opacity': 0.6 } });
   line('near-glow', 'near', '#3d7bff', zw(11, 34), { paint: { ...glow, 'line-gradient': grad, 'line-opacity': 0.55 } });
-  line('near', 'near', '#3d7bff', zw(4.8, 14.4), { paint: { 'line-gradient': grad } });
   line('back-glow', 'back', BACK.off, zw(11, 34), { paint: { ...glow, 'line-opacity': 0.5 } });
+  addLotLayers(firstLabel);
+  // The route and the way back go over the parking lots (1.19.1): a lot as wide as its street hid them. Only their
+  // glow stays under, and the road further ahead is a solid colour now: see-through, it turned grey on the yellow.
+  line('missed', 'missed', '#f87171', zw(3, 9), { paint: { 'line-dasharray': [1.2, 1.2], 'line-opacity': 0.9 } });
+  line('far', 'far', '#474b9c', zw(2.5, 9));
+  line('near', 'near', '#3d7bff', zw(4.8, 14.4), { paint: { 'line-gradient': grad } });
   line('back', 'back', BACK.off, zw(4.8, 14.4));
   backTone = 'off';
   const chev = (id, src) => map.addLayer({
@@ -472,7 +475,6 @@ function addRouteLayers() {
     paint: { 'icon-opacity': 0.45 },
   }, firstLabel);
   chev('near-chev', 'near'); chev('far-chev', 'far'); chev('back-chev', 'back');
-  addLotLayers(firstLabel);
   addCoverLayers(firstLabel);                          // over the lots: Batumi's lots line the kerbs
   // While sweeping (1.19): the kerbs still to drive in dashed red on the right of the street, green once driven
   const kerb = { 'line-offset': zw(2.8, 12) };
@@ -523,9 +525,9 @@ function applyLayers() {
 }
 
 // The parking lots, always on: yellow blocks with a dark edge (cyan where the lot has EV chargers), and a
-// yellow dot where Batumi's data has no outline, mostly an underground car park (1.16); over the route lines
-// so a lot at the kerb is never hidden, under the turn arrow and street names. Both cities are loaded once;
-// nothing changes while driving.
+// yellow dot where Batumi's data has no outline, mostly an underground car park (1.16); under the route line
+// (since 1.19.1, before that over it), the turn arrow and the street names. Both cities are loaded once; nothing
+// changes while driving.
 const LOT = { plain: '#facc15', ev: '#22d3ee', edge: '#0d0f17' };
 function addLotLayers(before) {
   map.addSource('lots', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 16, tolerance: 0.2, buffer: 64 });
