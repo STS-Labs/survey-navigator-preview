@@ -10,7 +10,7 @@ import { openGaps, planSweep, MIN_GAP } from './sweep.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.20.0 (10 Dec 2026)';
+const APP_VERSION = '1.21.0 (10 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -31,10 +31,39 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+  // v: the value, or a function giving it as it stands after room was made
+  set(k, v) {
+    for (;;) {
+      try { localStorage.setItem(k, JSON.stringify(typeof v === 'function' ? v() : v)); return true; }
+      catch { if (REREAD.includes(k) || !makeRoom()) return false; }
+    }
+  },
   del(k) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
 };
 const K = { route: 'sn1.route', settings: 'sn1.settings', prog: (h) => 'sn1.prog.' + h, trace: (h) => 'sn1.trace.' + h, dayMeta: 'sn1.daymeta', back: 'sn1.back' };
+const REREAD = ['sn1.shared', 'sn1.covershared'];      // every phone's notes and drives as last read (js/notes.js): the database has them
+
+// A phone keeps 5 MB for the app here, some iPhones half of that: two to five days of GPS tracks. Once it was full a
+// new day's progress could not be kept, and was gone without a word when the app was closed. Now the tracks make room
+// (1.21): the longest one of the other days gives up every second point, again and again if need be, and after them
+// the day's own, but for its last half hour. No track is ever deleted. False: nothing left to give.
+const SHORT_TRACK = 100000;      // characters: 7 hours with a point every 10 s
+const thinned = (t, keep) => t.filter((p, i) => i % 2 === 0 || i >= t.length - keep);
+function makeRoom() {
+  try {
+    const own = day && K.trace(day.hash);
+    let longest = null, size = SHORT_TRACK;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i), n = k.startsWith(K.trace('')) && k !== own ? localStorage.getItem(k).length : 0;
+      if (n > size) { longest = k; size = n; }
+    }
+    if (longest) { localStorage.setItem(longest, JSON.stringify(thinned(JSON.parse(localStorage.getItem(longest)), 1))); return true; }
+    if (!own || sim || trace.length < 4000) return false;
+    trace = thinned(trace, 1800);
+    try { localStorage.setItem(own, JSON.stringify(trace)); } catch { /* still too long: asked again */ }
+    return true;
+  } catch { return false; }
+}
 
 // Screens in Georgian only. The voice is a choice (since 1.5.4): the recorded Georgian clips ('ka', the
 // default) or the phone's own English voice ('en'). The older 'voice' setting of 1.3 is not used any more.
@@ -62,7 +91,7 @@ let screen = 'home', follow = true, followTimer = null;
 let watchId = null, wakeLock = null, gpsBlocked = false;
 let sim = null, simTimer = null, simMult = 4, simClock = 0, simFed = -1, simBackup = null;
 let lastSnap = null, lastRawFix = null, lastFixReal = 0, covAt = 0, saveAt = 0, traceAt = 0;
-let trace = [], moving = { secs: 0, dist: 0, prev: null };
+let trace = [], unkept = false;  // the GPS track of the day in hand; whether its progress could not be saved
 let toastTimer = null, paused = false, easeUntil = 0;
 let dayPickerOpen = false;
 let rec = null, panel = null;   // the note being recorded; the note card on screen ({ mode, id, edit })
@@ -108,7 +137,7 @@ function setDay(d, persist) {
   day = d;
   $('toast').hidden = true;                            // a message about the other route, and its undo
   nav = null; trace = store.get(K.trace(d.hash), []) || [];
-  lastSnap = null; lastRawFix = null; moving.prev = null;                  // those were in the other route's metres
+  lastSnap = null; lastRawFix = null;                  // those were in the other route's metres
   if (persist) store.set(K.route, { text: d.text, name: d.name, at: Date.now(), ...(d.sweep ? { sweep: d.sweep } : {}) });
   warmOffline(d.route.bbox);
 }
@@ -710,7 +739,7 @@ function stopNav() { stopDriving(); renderHome(); }
 function stopDriving() {
   if (rec) finishNote(true);
   closePanel(); hideSoon();
-  stopGps(); stopSim(false); saveProgress(); saveTrace(); putCoverage();
+  stopGps(); stopSim(false); saveProgress(false); saveTrace(); putCoverage();
   hideGpsHelp(); setPaused(false);
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
 }
@@ -816,11 +845,6 @@ function handleFix(fix) {
   // the driven track, for sending back to the office
   trace.push([Math.round(fix.t / 1000), +fix.lat.toFixed(6), +fix.lon.toFixed(6), Math.round(fix.acc || 0),
     fix.speed == null ? null : Math.round(fix.speed * 10) / 10, fix.heading == null ? null : Math.round(fix.heading)]);
-  if (moving.prev && nav.speed > 1.5) {
-    const d = Math.hypot(fix.x - moving.prev.x, fix.y - moving.prev.y), dt = (fix.t - moving.prev.t) / 1000;
-    if (dt > 0 && dt < 10 && d < 200) { moving.secs += dt; moving.dist += d; }
-  }
-  moving.prev = fix;
   for (const e of snap.events) onEvent(e);
   render(snap, fix, clamp(gap, 250, 1200));
   const now = Date.now();
@@ -840,6 +864,7 @@ function onEvent(e) {
     toast(T.skip[fate](T.dist(e.meters)), T.goBack, undoSkip);
     refreshCoverage(true);
   }
+  if (e.type === 'lap') { toast(T.lapIs(T.lap(e.lap, nav.lap.laps)), T.menu, openMenu); refreshCoverage(true); }       // worked out from the time
   if (e.type === 'done') { speak(e); refreshCoverage(true); saveProgress(); putCoverage(); dayReport('arrived'); setTimeout(openMenu, 1500); }
 }
 
@@ -868,8 +893,9 @@ function renderWaiting(msg) {
   $('thenChip').hidden = $('gapChip').hidden = true; $('btnSkip').disabled = true;
 }
 
-// Time left, km left and the time the day ends, from the driving speed so far
-const driveSpeed = () => Math.max(2, moving.secs > 120 ? moving.dist / moving.secs : 6);
+// Time left, km left and the time the day ends, from the pace so far: with the stops at lights and in traffic (since
+// 1.21; before that only the time the car was moving counted, and the day always ended later than it said)
+const driveSpeed = () => (nav ? nav.pace() : 5.5);
 function renderStatus(along) {
   const rest = Math.max(0, day.route.total - along);
   const mins = Math.round(rest / driveSpeed() / 60);
@@ -878,6 +904,14 @@ function renderStatus(along) {
   const end = new Date(Date.now() + mins * 60000);
   $('stEnd').textContent = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`;
   $('barFill').style.width = (along / day.route.total * 100).toFixed(2) + '%';
+  renderLap();
+}
+// One loop driven several times (a Turnover day): the lap beside the bar, and the bar divided into laps (1.21)
+function renderLap() {
+  const lap = nav && nav.lap, n = lap ? lap.laps : 0, chip = $('lapChip'), marks = $('barLaps');
+  chip.hidden = !lap;
+  if (lap) chip.textContent = T.lap(nav.lapNow(), n);
+  if (marks.childElementCount !== Math.max(0, n - 1)) marks.innerHTML = Array.from({ length: Math.max(0, n - 1) }, (_, i) => `<i style="left:${((i + 1) / n * 100).toFixed(2)}%"></i>`).join('');
 }
 
 // Draw again without a new GPS reading (after a setting change, a skip, the coverage refresh)
@@ -972,7 +1006,8 @@ function refreshCoverage(now = false) {
       geometry: { type: 'MultiLineString', coordinates: ranges.map(([a, b]) => slice(R, P, a, b)).filter((l) => l.length > 1) } });
     draw('missed', sweep ? [] : missed); draw('gaps', sweep ? missed : []); draw('swept', nav.sweptRanges());
   }
-  $('barMissed').innerHTML = missed.map(([a, b]) => `<i style="left:${(a / R.total * 100).toFixed(2)}%;width:${((b - a) / R.total * 100).toFixed(2)}%"></i>`).join('');
+  // On the bar as long as they really are (1.21), and only what is on the missed list: holes of a few metres aren't
+  $('barMissed').innerHTML = (sweep ? missed : longEnough(missed)).map(([a, b]) => `<i style="left:${(a / R.total * 100).toFixed(2)}%;width:${((b - a) / R.total * 100).toFixed(2)}%"></i>`).join('');
   if (now && lastSnap) rerender(lastSnap);
 }
 
@@ -1067,7 +1102,7 @@ function setPaused(on) {
 function pauseNav() {
   if (screen !== 'nav' || paused || !nav) return;
   if (sim) stopSim(false);
-  stopGps(); saveProgress(); saveTrace(); putCoverage(); hideGpsHelp();
+  stopGps(); saveProgress(false); saveTrace(); putCoverage(); hideGpsHelp();
   setPaused(true);
   stopVoice();
   speak({ type: 'paused' });
@@ -1167,6 +1202,7 @@ function openMenu() {
     ${over ? backItem + sweepItem : ''}
     ${paused ? `<button class="item accent" id="mResume">${UI.play}<span>${T.resumeNav}</span></button>` : `<button class="item accent" id="mPause">${UI.pause}<span>${T.pauseNav}</span></button>`}
     <button class="item" id="mHere">${UI.gps}<span>${T.fromHere}</span></button>
+    ${nav.lap ? `<div class="item laprow"><span>${T.lapRow}<small>${T.lapHint}</small></span><span class="lapset"><button id="mLapLess" aria-label="${T.lapLess}">−</button><b id="mLapNow" aria-live="polite"></b><button id="mLapMore" aria-label="${T.lapMore}">+</button></span></div>` : ''}
     <button class="item" id="mBack">${T.backTurn}</button>
     ${over ? '' : backItem}
     <h3>${T.notes} (${mine.length})</h3>
@@ -1198,6 +1234,17 @@ function openMenu() {
     }
     refreshCoverage(true);
   };
+  // The lap, put right by the driver; the menu stays open, for one more tap
+  if ($('mLapNow')) {
+    const draw = () => { $('mLapNow').textContent = `${nav.lapNow()}/${nav.lap.laps}`; $('mLapLess').disabled = !nav.canShiftLap(-1); $('mLapMore').disabled = !nav.canShiftLap(1); };
+    const shift = (d) => {
+      if (!nav.shiftLap(d)) return;
+      if (lastRawFix && !paused) rerender(nav.snapshot()); else renderStatus(nav.along);
+      refreshCoverage(); saveProgress(); draw();
+    };
+    $('mLapLess').onclick = () => shift(-1); $('mLapMore').onclick = () => shift(1);
+    draw();
+  }
   if ($('mSweep')) $('mSweep').onclick = () => planDay('menu', nav);
   if ($('mBackDay')) $('mBackDay').onclick = () => { closeMenu(); leaveSweep(true); };
   $('mShareMissed').onclick = () => shareGpx(missedGpx(missedNow()), 'missed');
@@ -2168,6 +2215,7 @@ function without(ranges, lines) {
 // The missed list of the loaded route, for a navigator on it. On a sweep: what is left of its gaps. On a day: what
 // lies behind the car undriven, less what a sweep or a car on another route has driven, and less what the rest of
 // the day passes again (it is still to come). Other drives of the same day don't count: driven again, it is wanted whole.
+// Of a loop only what none of its laps has driven (1.21).
 function missedOf(n) {
   if (n.need) return n.openRanges();
   const left = undriven(n);
@@ -2178,8 +2226,9 @@ function undriven(n) {                                 // whether or not the res
   const ranges = n.coverage().missed;
   if (!ranges.length) return ranges;
   const others = [...notes.coverMine, ...notes.coverOthers, ...practised].filter((c) => c.id !== n.run && c.rh !== day.hash);
-  const key = [day.hash, ...others.map((c) => `${c.id}:${c.at}`), ...ranges.map(([a, b]) => `${Math.round(a)}-${Math.round(b)}`)].join(',');
-  if (stillCache.key !== key) stillCache = { key, out: without(ranges, others.flatMap((c) => runLines(c).driven)) };
+  const laps = n.lap ? n.drivenRanges() : [];
+  const key = [day.hash, ...others.map((c) => `${c.id}:${c.at}`), ...[...ranges, ...laps].map(([a, b]) => `${Math.round(a)}-${Math.round(b)}`)].join(',');
+  if (stillCache.key !== key) stillCache = { key, out: without(ranges, [...others.flatMap((c) => runLines(c).driven), ...laps.map(cutOut)]) };
   return stillCache.out;
 }
 const missedNow = () => (nav ? missedOf(nav) : []);
@@ -2493,7 +2542,15 @@ async function shareGpx(text, kind) {
 
 /* ------------------------------------------------------------------ saving progress on this phone */
 
-function saveProgress() { if (nav && day && !sim) { saveAt = Date.now(); store.set(K.prog(day.hash), { ...nav.serialize(), at: saveAt, run: nav.run }); } }
+// open: in the middle of a drive. If the app is closed now the car may go on without it (1.21); not so after a pause,
+// or once the driver has stopped the navigation
+function saveProgress(open = screen === 'nav' && !paused) {
+  if (!nav || !day || sim) return;
+  saveAt = Date.now();
+  const kept = store.set(K.prog(day.hash), { ...nav.serialize(), at: saveAt, run: nav.run, open });
+  if (!kept && !unkept && screen === 'nav') toast(T.notKept, T.close, () => {});          // once, and for longer: the driver has to know
+  unkept = !kept;
+}
 
 // This drive's coverage, for the map (1.17): every 2 minutes while driving, and whenever the drive stops. Never
 // from a practice drive.
@@ -2517,7 +2574,7 @@ function coverOf(n, d, run, started) {
 function saveTrace() {
   if (!day || sim) return;
   traceAt = Date.now();
-  if (!store.set(K.trace(day.hash), trace)) store.set(K.trace(day.hash), trace.slice(-20000));
+  store.set(K.trace(day.hash), () => trace);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { if (rec) finishNote(true); saveProgress(); saveTrace(); if (screen === 'nav') putCoverage(); }
@@ -2649,7 +2706,7 @@ function bindVoiceRow(root) {
 function startSim() {
   stopGps();
   // A practice drive never touches the real day: keep the real progress aside and put it back afterwards
-  saveProgress(); saveTrace();
+  saveProgress(false); saveTrace();
   simBackup = { day, prog: nav.serialize(), trace, run: nav.run, was: null };
   trace = [];
   sim = new SimCar(nav, { speed: 9, noise: 3, seed: (Date.now() & 0xffff) + 1, startAlong: nav.along });
@@ -2680,7 +2737,7 @@ function stopSim(restartGps = false) {
   $('simBar').hidden = true;
   applyPadding();
   if (wasSim && simBackup) {
-    if (day !== simBackup.day) { day = simBackup.day; lastSnap = null; lastRawFix = null; moving.prev = null; }      // it went on into a sweep: back to the route it began on
+    if (day !== simBackup.day) { day = simBackup.day; lastSnap = null; lastRawFix = null; }      // it went on into a sweep: back to the route it began on
     practised = [];
     nav = makeNav(false); nav.restore(simBackup.prog); nav.run = simBackup.run || nav.run; trace = simBackup.trace; simBackup = null;
     if (screen === 'nav') { nav.start(nav.along); if (!lastSnap) { renderWaiting(T.waitingGps); renderStatus(nav.along); showWholeDay(); renderPins(); } }

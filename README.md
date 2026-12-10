@@ -67,6 +67,30 @@ send missed stretches / the driven track as GPX,
 the whole day on the map, practice drive (simulation), finish the day and send the report, stop. The menu
 closes with a tap above it, its Close button, or by pulling it down (a short pull springs back).
 
+## The progress line (1.21)
+
+It moves with every GPS reading, about once a second: the car's place along the day's route, not the metres driven.
+One pixel is a long way: on an iPhone 240 m of a day of 87 km, 110 m of the 6.5 km Turnover day. The red marks are
+drawn again every 10 s, as long as the missed stretches really are; stretches under 25 m are left out.
+
+- **When the app saw nothing of the car** (closed, or another app in front) it looks for it on the route again: where
+  it was, else where it can have come to in that time at its pace so far. Up to 15 minutes, on a loop 30; after
+  longer it was a break. Right again within about 100 m of driving, in the rare case that the street comes twice in the plan after the
+  next turn. **Pause** and stopping the navigation are breaks too, never driving.
+- **When streets are left out**, the car is found anywhere on the rest of the route once it has followed it long
+  enough: 150 m with a turn, or 500 m, within 3 km; up to 4 km of driving for a place far ahead, because a way round
+  (lunch, fuel) uses streets the plan has for later. Before 1.21 nothing further than 3 km ahead was ever found, and
+  the line stood still or ran a lap behind.
+- **A loop driven several times** (the Turnover days; the app sees it by itself): the line is divided into laps and
+  says which one it is, **წრე 3/6**. Each lap counts for itself, in the report and in the database too; before 1.21
+  one lap counted as all of them. A whole lap more or less looks the same to the GPS: after a long time without it the app works
+  the lap out from the time and says so, and in the menu **−** and **+** put it right.
+- **The time left** counts the stops at lights and in traffic since 1.21 (not breaks over 3 minutes).
+
+The progress is kept on the phone, every 8 s and when the app is closed, for each route; only starting the route again from
+the beginning deletes it, never an update of the app. A phone keeps about 5 MB for the app. When that is full, the GPS
+tracks of other days give up every second point, so that the progress and the notes are always kept (1.21).
+
 ## Driver notes
 
 The driver can leave a note at a spot on the route: a closed street, roadworks, a parking lot that can't be
@@ -253,6 +277,7 @@ node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one
 node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports, coverage
 node tests/cover_check.mjs [day.gpx] [net.json]              # coverage lines for the map: driven stretches, packed and back
 node tests/sweep_check.mjs                                    # the gap sweep: what is missing, the plan, and simulated drives of it
+node tests/progress_check.mjs [tries]                         # the progress line: the app closed, streets left out, laps, breaks
 node tests/lots_check.mjs [parkings_2gis.geojson]           # both cities' lot files; with 2GIS's file, Batumi corner by corner
 ```
 

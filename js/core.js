@@ -814,7 +814,34 @@ function matchCandidates(path, x, y, from, to, heading, maxD) {
   return out;
 }
 
+// Is the route one loop driven several times (a Turnover day)? { len, laps }, or null: every place of it, but the last
+// lap's, comes again exactly one lap later. No normal day does that. (1.21)
+export function findLap(R) {
+  const a0 = 150;
+  if (R.total < 1200) return null;
+  const [x, y] = pointAt(R, a0), b = R.segB[indexAt(R, a0)], tried = [];
+  for (let i = indexAt(R, a0 + 300); i < R.X.length - 1; i++) {
+    const q = onSeg(x, y, R.X[i], R.Y[i], R.X[i + 1], R.Y[i + 1]);
+    if (q.d > 12 || Math.abs(angleDiff(b, R.segB[i])) > 35) continue;
+    const len = R.along[i] + q.t * (R.along[i + 1] - R.along[i]) - a0, laps = R.total / len;
+    if (laps < 1.9) break;
+    if (tried.some((t) => Math.abs(t - len) < 30)) continue;
+    tried.push(len);
+    if (Math.abs(laps - Math.round(laps)) > 0.05) continue;
+    let n = 0, same = 0;
+    for (let a = 0; a < R.total - len; a += 50) {
+      const p = pointAt(R, a), r = pointAt(R, a + len);
+      n++; if (Math.hypot(p[0] - r[0], p[1] - r[1]) <= 25) same++;
+    }
+    if (same >= n * 0.97) return { len, laps: Math.round(laps) };
+  }
+  return null;
+}
+
 const PIECE = 10;                      // coverage is kept in 10 m pieces of the route
+// The pace of a drive before there is much of it: 20 km/h with the stops, weighing as much as 10 minutes of driving
+const PACE = { m: 3300, s: 600 };
+const BREAK = 180;                     // s; standing longer than this is a break, not traffic
 const cellKey = (cx, cy) => (cx + 32768) * 65536 + (cy + 32768);
 
 export class Navigator {
@@ -823,7 +850,7 @@ export class Navigator {
     this.man = route.maneuvers || [];
     this.along = 0; this.mode = 'idle'; this.skips = [];
     this.lastFix = null; this.offCount = 0; this.back = null; this.prompted = new Map();
-    this.wayBackSerial = 0; this.skipRun = null; this.events = [];
+    this.wayBackSerial = 0; this.events = [];
     // What has really been driven: a flag per 10 m piece, set from the car's own GPS track
     this.pieces = Math.ceil(route.total / PIECE);
     this.cov = new Uint8Array(this.pieces);
@@ -838,6 +865,13 @@ export class Navigator {
       }
     }
     this.maxProgress = 0; this.markFrom = null; this.startAlong = null;
+    this.lap = this.need ? null : route.lap || null;     // one loop driven several times: { len, laps } (1.21)
+    this.odo = 0; this.stood = 0; this.paced = { m: 0, s: 0 };      // metres driven; standing for; metres and seconds for the pace
+    this.savedAt = null; this.closedAt = null; this.closedSpeed = 0;        // the last fix before the progress was saved (ms); the same if that was in the middle of a drive; the car's speed then
+    this.away = null;            // a time without GPS the car may have driven on in: { secs, from, odo, hits, tries }
+    this.since = Infinity;       // s between the last two fixes, the app closed or not
+    this.floor = null;           // the place before a long jump ahead, until the car has driven on from there: { along, max, odo }
+    this.runs = [];
     this.cells = new Map();
     const R = route, C = 25, Mg = 15;
     for (let i = 0; i < R.X.length - 1; i++) {
@@ -858,7 +892,8 @@ export class Navigator {
     }
   }
 
-  // Tick off every stretch of the route (any pass) the car is driving right now, in the route's direction
+  // Tick off every stretch of the route (any pass) the car is driving right now, in the route's direction. A loop's laps
+  // are each driven for themselves: only this one's (1.21; before that one lap counted as all of them)
   markNear(fix, heading, speed) {
     if (heading == null || speed < 2) return;
     const R = this.r, tolC = clamp(fix.acc || 8, 6, 12);
@@ -869,6 +904,7 @@ export class Navigator {
       const q = onSeg(fix.x, fix.y, R.X[i], R.Y[i], R.X[i + 1], R.Y[i + 1]);
       if (q.d > tolC) continue;
       const al = R.along[i] + q.t * (R.along[i + 1] - R.along[i]);
+      if (this.lap && Math.abs(al - this.along) > this.lap.len / 2) continue;
       this.markRange(al - 6, al + 6);
     }
   }
@@ -956,7 +992,8 @@ export class Navigator {
     this.along = clamp(along, 0, this.r.total);
     if (this.startAlong == null) this.startAlong = this.along;
     this.lastGood = this.along;
-    this.mode = 'acquire'; this.back = null; this.offCount = 0; this.forkCount = 0; this.skipRun = null; this.jumped = false;
+    this.mode = 'acquire'; this.back = null; this.offCount = 0; this.forkCount = 0; this.runs = []; this.jumped = false;
+    this.away = null; this.floor = null;
   }
 
   restore(state) {
@@ -965,6 +1002,10 @@ export class Navigator {
     this.maxProgress = clamp(state.maxProgress || this.along, 0, this.r.total);
     if (state.startAlong != null) this.startAlong = state.startAlong;
     this.skips = Array.isArray(state.skips) ? state.skips : [];
+    if (Array.isArray(state.pace)) this.paced = { m: +state.pace[0] || 0, s: +state.pace[1] || 0 };
+    this.savedAt = state.seen || state.at || null;
+    this.closedAt = state.open ? this.savedAt : null;                // saved while driving: the car may have gone on since
+    this.closedSpeed = +state.speed || 0;
     if (typeof state.cov === 'string') {
       const bin = typeof atob === 'function' ? atob(state.cov) : Buffer.from(state.cov, 'base64').toString('binary');
       for (let k = 0; k < this.pieces; k++) this.cov[k] = (bin.charCodeAt(k >> 3) >> (k & 7)) & 1;
@@ -977,7 +1018,32 @@ export class Navigator {
     let bin = '';
     for (const b of bytes) bin += String.fromCharCode(b);
     const cov = typeof btoa === 'function' ? btoa(bin) : Buffer.from(bin, 'binary').toString('base64');
-    return { along: Math.round(this.along * 10) / 10, maxProgress: Math.round(this.maxProgress), startAlong: this.startAlong, skips: this.skips, cov };
+    return { along: Math.round(this.along * 10) / 10, maxProgress: Math.round(this.maxProgress), startAlong: this.startAlong, skips: this.skips, cov,
+      pace: [Math.round(this.paced.m), Math.round(this.paced.s)], speed: Math.round((this.speed || 0) * 10) / 10,
+      seen: this.lastFix ? this.lastFix.t : this.savedAt };           // the last fix: the app can be closed long after it
+  }
+
+  // Metres a second so far, with the stops at lights and in traffic but not the breaks: for the time left, and for
+  // how far the car can have come while the app saw nothing of it (1.21)
+  pace() { return (this.paced.m + PACE.m) / (this.paced.s + PACE.s); }
+
+  // The lap the car is in, from 1; null where the route isn't one loop driven several times
+  lapNow() { return this.lap ? clamp(Math.floor((this.along + 15) / this.lap.len) + 1, 1, this.lap.laps) : null; }
+
+  // The driver says it is one lap more (1) or less (-1): the same place on the loop, in that lap
+  canShiftLap(d) {
+    if (!this.lap || this.mode === 'idle') return false;
+    const to = this.along + d * this.lap.len;
+    return to > -30 && to < this.r.total - 5;
+  }
+  shiftLap(d) {
+    if (!this.canShiftLap(d)) return false;
+    const was = this.mode, to = clamp(this.along + d * this.lap.len, 0, this.r.total);
+    this.maxProgress = d > 0 ? Math.max(this.maxProgress, to) : to;
+    this.along = this.lastGood = to; this.markFrom = null; this.away = null; this.floor = null;
+    if (was === 'done') this.mode = 'route';
+    else if (was === 'back') this.start(to);          // the way back is to the other lap's place now
+    return true;
   }
 
   // Move the target one instruction forward or back (closures, or a wrong guess)
@@ -994,19 +1060,20 @@ export class Navigator {
       target = i >= 2 ? m.along + 5 : 0;
     }
     this.along = target; this.lastGood = target; this.markFrom = null;
-    this.mode = 'acquire'; this.back = null; this.offCount = 0; this.forkCount = 0;
+    this.mode = 'acquire'; this.back = null; this.offCount = 0; this.forkCount = 0; this.away = null; this.floor = null;
     this.jumped = dir > 0;          // if the car is not there, the way to it is "to the route", not "to where you stopped"
     return this.along;
   }
 
-  // "Continue from where I am": the earliest part of the route the car is on now (ahead of us if possible)
+  // "Continue from where I am": the earliest part of the route the car is on now (ahead of us if possible); on a loop
+  // the nearest, ahead or behind: which lap it is, the driver can say
   continueHere() {
     const f = this.lastFix;
     if (!f) return null;
     const moving = this.speed > 2.5 ? this.heading : null;
     const c = matchCandidates(this.r, f.x, f.y, 0, this.r.total, moving, Math.max(20, Math.min(45, (f.acc || 10) * 1.5)));
     const ahead = c.filter((q) => q.along >= this.along - 100);
-    const pick = (ahead.length ? ahead : c)[0];
+    const pick = this.lap && c.length ? c.reduce((p, q) => (Math.abs(q.along - this.along) < Math.abs(p.along - this.along) ? q : p)) : (ahead.length ? ahead : c)[0];
     if (!pick) return null;
     const from = this.along;
     if (pick.along > from + 10) this.addMissed(from, pick.along);
@@ -1029,12 +1096,11 @@ export class Navigator {
     this.skips.push([Math.round(a), Math.round(b)]);
   }
 
-  // Did the route between a and b make a turn a driver only takes on purpose (a straighter street was there)?
-  turnBetween(a, b) {
-    for (let i = this.nextManeuverIndex(a - 2); i < this.man.length && this.man[i].along < b; i++) {
-      if (this.man[i].deliberate) return true;
-    }
-    return false;
+  // How many turns does the route make between a and b that a driver only takes on purpose (a straighter street was there)?
+  turnsBetween(a, b) {
+    let n = 0;
+    for (let i = this.nextManeuverIndex(a - 2); i < this.man.length && this.man[i].along < b; i++) if (this.man[i].deliberate) n++;
+    return n;
   }
 
   // Is the car on the same street (and direction) as the route where it matched? Settles forks,
@@ -1095,17 +1161,39 @@ export class Navigator {
     const dt = prev ? Math.max(0.2, (fix.t - prev.t) / 1000) : 1;
     this.lastFix = { ...fix, heading, speed };
     this.heading = heading; this.speed = speed;
+    // The pace of the drive, stops included, and the metres driven
+    if (prev && dt <= 10) {
+      const step = speed > 1 ? speed * dt : 0;
+      this.odo += step; this.stood = step ? 0 : this.stood + dt;
+      if (this.stood < BREAK) { this.paced.m += step; this.paced.s += dt; }
+    }
     if (this.mode === 'idle' || this.mode === 'done') return this.snapshot();
+    // Time without GPS (the app closed, or another one in front) that the car may have driven on in
+    this.since = prev ? dt : this.savedAt != null ? Math.max(0, (fix.t - this.savedAt) / 1000) : Infinity;
+    if (prev ? dt > 60 && this.mode !== 'acquire' : this.closedAt != null && this.since > 10) {
+      this.away = { secs: this.since, from: this.mode === 'back' ? this.back.target.along : this.along, odo: this.odo, hits: 0, tries: 0,
+        moving: (prev ? prev.speed : this.closedSpeed) > 2.5 };          // it was driving when the app lost sight of it
+    }
+    this.closedAt = null;
 
     const tol = clamp(fix.acc ? fix.acc * 1.3 : ON_TOL, ON_TOL, 55);
     if (this.mode === 'acquire') {
-      const m = matchPath(this.r, fix.x, fix.y, this.along - 60, this.along + 250, heading, speed, this.along, 0.05);
-      if (m && m.d <= tol && m.pen < 25 && this.onRouteStreet(fix, heading, m)) {
-        this.along = Math.max(this.along, m.along); this.lastGood = this.along; this.mode = 'route'; this.offCount = 0;
+      const m = this.away ? this.afterAway(fix, heading, speed, tol)
+        : this.sure(matchPath(this.r, fix.x, fix.y, this.along - 60, this.along + 250, heading, speed, this.along, 0.05), fix, heading, tol);
+      if (m) {
+        if (this.away) this.settle(m.along);
+        else { this.along = Math.max(this.along, m.along); this.lastGood = this.along; this.mode = 'route'; this.offCount = 0; }
         this.markFrom = this.along < 10 ? 0 : this.along;
+        this.jumped = false;
+      } else if (!this.away || this.away.tries >= 4) {
+        this.leave(fix, heading, this.jumped ? 'next' : this.along < 1 ? 'start' : 'resume');
+        this.jumped = false;
       }
-      else this.leave(fix, heading, this.jumped ? 'next' : this.along < 1 ? 'start' : 'resume');
-      this.jumped = false;
+    } else if (this.mode === 'route' && this.away) {
+      // Back after more than a minute without GPS. A car that stands says nothing yet: it has no direction
+      const m = this.afterAway(fix, heading, speed, tol, 1);
+      if (m) { this.settle(m.along); this.markFrom = this.along; }
+      else if (speed > 2.5 && this.away.tries >= 2) this.leave(fix, heading, 'off');
     } else if (this.mode === 'route') {
       // Only places the car could have reached since the last fix; after a long gap, look further
       const gap = dt > 4, v = Math.max(speed, gap ? 8 : 0);
@@ -1136,6 +1224,7 @@ export class Navigator {
     }
     this.markNear(fix, heading, speed);
     if (this.mode === 'route') this.maxProgress = Math.max(this.maxProgress, this.along);
+    if (this.floor && this.mode === 'route' && this.odo - this.floor.odo > 1500) this.floor = null;      // it has driven on from there
     if (this.mode === 'route' && this.along >= this.r.total - 10) {
       this.markRange(this.lastGood, this.r.total);
       this.mode = 'done'; this.events.push({ type: 'done' });
@@ -1165,9 +1254,12 @@ export class Navigator {
     const anchor = why === 'off' ? this.lastGood : this.along;
     const ti = this.targetFor(anchor);
     const target = { i: ti, along: R.along[ti] };
-    this.mode = 'back'; this.offCount = 0; this.forkCount = 0; this.skipRun = null; this.markFrom = null;
-    this.back = { why, target, anchor, leftAt: target.along, path: null, pos: 0, offPath: 0, computedAt: 0, rejoinRun: 0, replans: -1,
-      trail: this.along, trailRun: 0, trailMiss: 0, trailBroken: why !== 'off', lastGood: why === 'off' ? this.lastGood : 0 };
+    this.mode = 'back'; this.offCount = 0; this.forkCount = 0; this.runs = []; this.markFrom = null;
+    // On the way to the start, or to where the drive stopped hours ago, the car comes by many streets the plan has for
+    // later: only in the middle of a drive is it looked for along the whole rest of the route
+    const far = why === 'off' || why === 'next' || (why === 'resume' && this.since <= 3600);
+    this.back = { why, far, target, anchor, leftAt: target.along, path: null, pos: 0, offPath: 0, computedAt: 0, rejoinRun: 0, replans: -1,
+      trail: this.along, trailAt: this.along, trailRun: 0, trailMiss: 0, trailBroken: why !== 'off', lastGood: why === 'off' ? this.lastGood : 0 };
     this.planBack(fix, heading);
     this.events.push({ type: why === 'off' ? 'off' : why });
   }
@@ -1190,11 +1282,26 @@ export class Navigator {
     const b = this.back, R = this.r;
     // 0) A false alarm (a GPS jump)? If the car keeps matching the route where it was, carry on as before
     if (!b.trailBroken) {
-      const t = matchPath(R, fix.x, fix.y, b.trail - 20, b.trail + Math.max(80, speed * dt * 2 + 60), heading, speed, b.trail + speed * dt, 0.15);
+      const t = matchPath(R, fix.x, fix.y, Math.max(b.trailAt, b.trail - 40) - 20, b.trail + Math.max(80, speed * dt * 2 + 60), heading, speed, b.trail + speed * dt, 0.15);
+      const poor = (fix.acc || 0) > 12;
       if (t && t.d <= 15 && t.pen < 25) {
-        b.trail = Math.max(b.trail, t.along); b.trailMiss = 0;
+        b.trail = b.trailAt = Math.max(b.trailAt, t.along); b.trailMiss = 0;
         if (++b.trailRun >= 2) { this.resume(b.trail, 'rejoin'); return; }
-      } else if (++b.trailMiss >= 2) b.trailBroken = true;
+      } else {
+        // Where the phone says its GPS is poor (1.21), that can go on for a while: the car may still be on the route as
+        // long as it stays near where it would be by now
+        const [tx, ty] = pointAt(R, Math.min(R.total, b.trail + speed * dt));
+        if (poor && Math.hypot(tx - fix.x, ty - fix.y) <= 45) { b.trail = Math.min(R.total, b.trail + speed * dt); b.trailRun = 0; b.trailMiss = 0; }
+        else if (++b.trailMiss >= 2) b.trailBroken = true;
+      }
+    }
+    // The app saw nothing of the car for a while: it may have gone on along the route in that time
+    if (this.away) {
+      if (this.odo - this.away.odo > 400) this.away = null;
+      else {
+        const m = this.afterAway(fix, heading, speed, tol);
+        if (m) { this.resume(m.along, 'rejoin'); this.settle(m.along); return; }
+      }
     }
     // Progress along the way back
     let onBack = false;
@@ -1219,27 +1326,81 @@ export class Navigator {
         return;
       }
     } else b.rejoinRun = 0;
-    // 2) Driving the route further on instead: accept only with clear evidence, and log what was missed
+    // 2) Driving the route further on instead: accept only with clear evidence, and log what was missed. Anywhere on the
+    // rest of it (1.21): looked for within 3 km only, a car further on was never found again, or a whole lap late.
     if (heading != null && speed > 2.5) {
-      const cands = matchCandidates(R, fix.x, fix.y, Math.max(T + 150, driven + 60), T + 3000, heading, 15);
-      const s = this.skipRun, c = s && cands.find((q) => q.along >= s.last - 5 && q.along <= s.last + 120);
-      if (c) { s.last = c.along; s.n++; if (!onBack) s.offBack++; }
-      else this.skipRun = cands.length ? { first: cands[0].along, last: cands[0].along, n: 1, offBack: onBack ? 0 : 1 } : null;
-      const run = this.skipRun;
-      // They kept leaving the way back we gave them, and followed the later part of the route through one
-      // of its turns (or along it for 500 m)
-      if (run && run.n >= 4 && run.last - run.first >= 150 && run.offBack >= 3
-          && (this.turnBetween(run.first + 5, run.last - 30) || run.last - run.first >= 500)) {
-        this.skipTo(driven, run.first, run.last);
-        return;
-      }
-    } else this.skipRun = null;
+      const run = this.furtherOn(fix, heading, speed * dt, T, driven, onBack);
+      if (run) { this.skipTo(driven, run.first, run.last); return; }
+    }
     // 3) Lost the way back: plan it again from here
     if (!b.path || b.offPath >= 2 || (!onBack && fix.t - b.computedAt > 12000)) this.planBack(fix, heading);
   }
 
+  // Which place further along the route is the car driving, if any? Every place that fits a reading goes on with its run,
+  // or starts one: { first, last, n, off, gap }; off = readings while the car wasn't on the way back it was given. The
+  // further ahead, the longer the car has to follow the route there: a way round takes streets the plan has for later.
+  furtherOn(fix, heading, step, T, driven, onBack) {
+    const R = this.r, floor = this.floor ? this.floor.along : Infinity, from = Math.min(driven, floor);
+    const lo = Math.min(T + 150, floor - 60), hi = this.back.far ? R.total : Math.max(T, driven) + 3000, near = Math.max(T + 150, driven + 60);
+    const left = matchCandidates(R, fix.x, fix.y, Math.max(0, lo), hi, heading, clamp((fix.acc || 10) * 1.5, 15, 25))
+      .filter((q) => q.along < T - 60 || q.along > near);
+    this.runs = this.runs.filter((r) => {
+      r.gap += step;
+      const i = left.findIndex((q) => q.along >= r.last - 8 && q.along <= r.last + r.gap * 1.4 + 40);
+      if (i < 0) return r.gap <= 80;                  // a few bad readings don't end it
+      r.last = Math.max(r.last, left.splice(i, 1)[0].along); r.gap = 0; r.n++; if (!onBack) r.off++;
+      return true;
+    });
+    for (const q of left) this.runs.push({ first: q.along, last: q.along, n: 1, off: onBack ? 0 : 1, gap: 0 });
+    let best = null;
+    for (const r of this.runs) {
+      const skip = r.first - from, len = r.last - r.first;
+      // On a loop every place comes again in every lap: less than half a lap further on is further on, the rest is behind.
+      // And the way back there is often the loop itself: following it for long enough is driving on
+      if (r.gap || r.n < 4 || (r.off < 3 && !(this.lap && len >= 500)) || (this.lap && skip > this.lap.len / 2)) continue;
+      const turns = this.turnsBetween(r.first + 5, r.last - 30), need = Math.min(2000, 500 + Math.max(0, skip - 3000) / 5);
+      const ok = skip <= 3000 ? len >= 500 || (len >= 150 && turns > 0) : len >= need * 2 || (len >= need && turns >= (skip > 6000 ? 3 : 2));
+      if (ok && (!best || r.first < best.first)) best = r;
+    }
+    return best;
+  }
+
+  // A place on the route the car is really at: near enough, going the same way, on the same street
+  sure(m, fix, heading, d) { return m && m.d <= d && m.pen < 25 && this.onRouteStreet(fix, heading, m) ? m : null; }
+
+  // Where the car is after a time without GPS (this.away): where it was, if it stands there; else the place it can have
+  // come to along the route at its pace so far, on a loop in the lap that fits the time best. null: this reading
+  // doesn't say; `hits` readings in a row have to agree. After a long time it is taken for a break, not for driving.
+  afterAway(fix, heading, speed, tol, hits = 2) {
+    const a = this.away, R = this.r, lap = this.lap;
+    const want = this.pace() * a.secs + this.odo - a.odo, going = heading != null && speed > 2.5;
+    // (on a loop, driving then and driving now, with time for a lap in between: that is a lap later, not the same place)
+    if (!(lap && a.moving && going && a.secs <= 1800 && want > lap.len * 0.6)) {
+      const was = this.sure(matchPath(R, fix.x, fix.y, a.from - 60, a.from + (lap ? 40 : 250), heading, speed, a.from, 0.05), fix, heading, tol);
+      if (was) return was;
+    }
+    a.tries++;
+    if (!going || (fix.acc || 0) > 35 || a.secs > (lap ? 1800 : 900)) return null;
+    const reach = lap ? R.total : Math.min(6000, 14 * a.secs + 250 + this.odo - a.odo);
+    const m = this.sure(matchPath(R, fix.x, fix.y, a.from, a.from + reach, heading, speed, a.from + want, 0.01), fix, heading, Math.min(tol, 30));
+    if (!m || Math.abs(m.along - a.from - want) > 250 + want * 0.6) { a.hits = 0; return null; }
+    return ++a.hits >= hits ? m : null;
+  }
+  // That is where it is. On a loop the lap is worked out from the time: the driver is told, to put it right if it isn't so.
+  settle(along) {
+    const { from, secs } = this.away, max = this.maxProgress;
+    this.along = Math.max(from, along); this.lastGood = this.along; this.mode = 'route'; this.offCount = 0; this.away = null;
+    if (this.along - from > 300) this.floor = { along: from, max, odo: this.odo };
+    if (this.lap && this.pace() * secs > this.lap.len * 0.4) this.events.push({ type: 'lap', lap: this.lapNow() });
+  }
+
   // Carry on at `at`; the route from a to b was left out. Between a sweep's gaps that is no loss at all.
   skipTo(a, b, at) {
+    if (b < a) {                        // the jump ahead before this was wrong: back to the place it was made from
+      this.maxProgress = Math.max(this.floor ? this.floor.max : 0, at); this.floor = null;
+      this.resume(at, 'rejoin'); return;
+    }
+    if (b - a > 300 && !this.floor) this.floor = { along: a, max: this.maxProgress, odo: this.odo };
     const open = Math.round(this.openBetween(a, b));
     if (this.need && !open) { this.resume(at, 'rejoin'); return; }
     this.addMissed(a, b);
@@ -1248,7 +1409,7 @@ export class Navigator {
 
   resume(along, type, meters) {
     this.mode = 'route'; this.along = along; this.lastGood = along; this.markFrom = along;
-    this.back = null; this.skipRun = null; this.offCount = 0;
+    this.back = null; this.runs = []; this.offCount = 0;
     this.events.push(meters != null ? { type, meters } : { type });
   }
 
@@ -1323,6 +1484,7 @@ export function prepare(gpxText, netDoc) {
   }
   const route = buildRoute(gpx, net, proj);
   route.maneuvers = detectManeuvers(route, net);
+  route.lap = findLap(route);
   route.bbox = [minLon, minLat, maxLon, maxLat];
   // Closed barriers the route itself drives through (route vertex numbers): the plan takes the car through
   // them anyway, so the way back may make the same passages; every other barrier stays closed

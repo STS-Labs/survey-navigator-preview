@@ -140,10 +140,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .gpschip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
 .gpschip.good { --dot: var(--green); } .gpschip.fair { --dot: var(--amber); } .gpschip.poor { --dot: var(--red); }
 .gpschip.none { --dot: var(--t3); } .gpschip.sim { --dot: var(--blue); }
-.bar { position: relative; height: 4px; margin-top: 10px; border-radius: 2px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.barrow { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.bar { flex: 1; position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .12); overflow: hidden; }
 #barFill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 2px; background: linear-gradient(90deg, var(--route-a), var(--route-b)); }
 #barMissed { position: absolute; inset: 0; pointer-events: none; }
-#barMissed i { position: absolute; top: 0; bottom: 0; background: var(--red); min-width: 2px; }
+#barMissed i { position: absolute; top: 0; bottom: 0; background: var(--red); min-width: .5px; }
+/* a loop driven several times: the bar in laps, and which one it is (the label takes no room of its own: the dock stays where it is) */
+#barLaps { position: absolute; inset: 0; pointer-events: none; }
+#barLaps i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #0b0d14; }
+.lapchip { flex: none; margin: -6px 0; font: 600 13px/16px var(--font); color: var(--t1); font-variant-numeric: tabular-nums; }
 
 .car { width: 48px; height: 48px; }
 .car svg { width: 100%; height: 100%; display: block; overflow: visible; filter: drop-shadow(0 0 11px rgba(139, 124, 246, .55)); }
@@ -181,6 +186,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sheet .item small { display: block; margin-top: 2px; font: 400 13px/1.35 var(--font); color: var(--t2); }
 .sheet .item svg { width: 24px; height: 24px; flex: none; display: block; }
 .sheet .item.accent { background: var(--pressed); color: var(--violet); }
+.sheet .laprow { justify-content: space-between; padding-top: 8px; padding-bottom: 8px; }
+.sheet .laprow:active { filter: none; }
+.lapset { flex: none; display: flex; align-items: center; gap: 6px; }
+.lapset b { min-width: 44px; text-align: center; font: 600 19px/1 var(--font); font-variant-numeric: tabular-nums; }
+.lapset button { width: 48px; height: 48px; border: 0; border-radius: 14px; background: var(--pressed); color: var(--t1); font: 500 26px/1 var(--font); }
+.lapset button:disabled { opacity: .35; }
+.lapset button:not(:disabled):active { filter: brightness(1.25); }
 .sheet .item.danger { color: var(--red); }
 .sheet .item:disabled { opacity: .45; }
 .sheet .note { margin: 0 4px 10px; font: 400 15px/1.4 var(--font); color: var(--t3); }
