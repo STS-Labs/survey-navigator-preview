@@ -32,6 +32,9 @@ export const STR = {
     matched: (p) => `Matched to the street map: ${p}%`,
     notMatched: 'Outside the street map: arrows only, no street names',
     progress: (d, t, p) => `${d} / ${t} km · ${p}%`,
+    donePct: (p) => `${p}% driven`, continueAt: (d) => `Continue from km ${d}`,      // 1.23
+    stopLast: 'Where the last car stopped', stopOwn: 'Where this phone stopped',
+    restartDriven: (d) => `Start again from the beginning? This route has already been driven up to km ${d}.`,
     missedSummary: (n, m) => (n ? `${n} missed ${n === 1 ? 'stretch' : 'stretches'}\u00a0·\u00a0${m}` : 'Nothing missed so far'),
     dist: (m) => km(m, 'm', 'km'),
     kind: {
@@ -184,6 +187,9 @@ export const STR = {
     matched: (p) => `ქუჩების რუკას ემთხვევა: ${p}%`,
     notMatched: 'ქუჩების რუკის გარეთაა: მხოლოდ ისრები, ქუჩების სახელების გარეშე',
     progress: (d, t, p) => `${d} / ${t} კმ · ${p}%`,
+    donePct: (p) => `გავლილია ${p}%`, continueAt: (d) => `გაგრძელება ${d} კმ-დან`,      // 1.23
+    stopLast: 'სადაც ბოლო მანქანა გაჩერდა', stopOwn: 'სადაც ეს ტელეფონი გაჩერდა',
+    restartDriven: (d) => `დავიწყოთ თავიდან? ეს მარშრუტი უკვე გავლილია ${d} კმ-მდე.`,
     missedSummary: (n, m) => (n ? `გამოტოვებული მონაკვეთები: ${n}\u00a0·\u00a0${m}` : 'ჯერ არაფერი გამოტოვებულა'),
     dist: (m) => km(m, 'მ', 'კმ'),
     kind: {

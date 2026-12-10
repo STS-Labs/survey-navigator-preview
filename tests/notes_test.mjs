@@ -1,6 +1,7 @@
 // Driver notes: kept on the phone, then sent to the database (js/notes.js), checked against the stand-in
 // database in tests/mock_supabase.mjs. The clock is the test's own, so the waiting is instant.
 //   node tests/notes_test.mjs
+import { unpackLine } from '../js/core.js';
 import { createNotes, uuid } from '../js/notes.js';
 import { startMock } from './mock_supabase.mjs';
 
@@ -25,6 +26,7 @@ const phone = ({ storage = memStorage(), files = memFiles(), url = api.url, key 
 const sent = (id) => api.state.notes.get(id);
 const calls = (part) => api.state.log.filter((e) => e.path.includes(part));
 const voice = (n = 4000) => new Blob([new Uint8Array(n).fill(7)], { type: 'audio/mp4' });
+const settle = () => new Promise((r) => setTimeout(r, 60));           // what was started without waiting for it
 const ROUTE = { rh: 'day8', route: 'დღე 8' };
 const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km: 22.55, street: 'გიორგი ლეონიძის ქუჩა' };
 
@@ -383,6 +385,36 @@ const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km:
   check(B.box.coverState().version === v && B.box.coverOthers.length === 1, 'a read with nothing new changes nothing');
   const reopened = phone({ storage: B.storage, files: B.files }).box;
   check(reopened.coverOthers.length === 1 && reopened.coverState().at > 0, 'the last copy is still there when the app is opened again');
+
+  // stopped, or the app put away (1.23): the phone may be locked within those 20 s
+  A.box.putCoverage(drive(6100)); await A.box.flush();
+  const held = api.state.coverage.get(id).driven_km;
+  A.box.sendCoverage(); await settle();
+  check(held === 6 && api.state.coverage.get(id).driven_km === 6.1 && A.box.coverState().waiting === 0, 'the drive has stopped: what waits goes out at once');
+  A.box.sendCoverage(); A.box.putCoverage(drive(6200)); await A.box.flush(); await settle();
+  check(api.state.coverage.get(id).driven_km === 6.1, 'driving on: 20 s after a change, as before');
+  online = false; A.box.sendCoverage(); await settle(); online = true;
+  check(api.state.coverage.get(id).driven_km === 6.1 && A.box.coverState().waiting === 1, 'stopped without internet: it waits on the phone');
+  A.box.wake(); await settle();
+  check(api.state.coverage.get(id).driven_km === 6.2 && A.box.coverState().waiting === 0, 'and goes out when there is some again');
+
+  // where the car last was goes with the missed lines (1.23): the table has no column for it
+  A.box.putCoverage(drive(6000, { missed: [line], missedM: 40, stop: 6120 }));
+  tick(21000); await A.box.flush(); await B.box.fetchCoverage(false);
+  const kept = api.state.coverage.get(id), seenB = B.box.coverOthers[0];
+  check(kept.missed.length === 2 && kept.missed[1].stop === 6120 && seenB.stop === 6120 && JSON.stringify(seenB.missed) === JSON.stringify([line]), 'where the drive stopped goes out with it, and every phone reads it');
+  check(unpackLine(kept.missed[1]).length === 0, 'to a phone with a version before 1.23 it is no line to draw');
+  A.box.putCoverage(drive(6000, { missed: [line], missedM: 40, stop: 6500 }));
+  tick(21000); await A.box.flush(); await B.box.fetchCoverage(false);
+  check(B.box.coverOthers[0].stop === 6500, 'driven on over streets it had driven before (the same metres): the new place goes out');
+  A.box.putCoverage(drive(6000, { missed: [line], missedM: 40, stop: null }));
+  tick(21000); await A.box.flush(); await B.box.fetchCoverage(false);
+  check(api.state.coverage.get(id).missed.length === 1 && B.box.coverOthers[0].stop === null, 'not known: nothing is said');
+  const odd = [{ stop: 'x' }, { stop: -5 }, { stop: null }, 7, null].map((m) => ({ ...api.state.coverage.get(id), id: uuid(), missed: [line, m], updated_at: new Date(clock += 1000).toISOString() }));
+  for (const r of odd) api.state.coverage.set(r.id, r);
+  await B.box.fetchCoverage(true);
+  check(odd.every((r) => { const c = B.box.coverOthers.find((x) => x.id === r.id); return c && c.stop === null && c.missed.length === 1; }), 'anything malformed there is passed over');
+  for (const r of odd) api.state.coverage.delete(r.id);
 
   const other = phone().box;
   other.putCoverage(drive(1, { route: 'x' }));

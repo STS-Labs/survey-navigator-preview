@@ -225,7 +225,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .brand img { display: block; width: 172px; height: auto; }
 .brand p { margin: 10px 0 0; font: 400 13px/1.4 var(--font); color: var(--t2); }
 .title { margin: 0 0 18px; font: 700 26px/1.2 var(--font); }
-.days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .tile {
   display: flex; flex-direction: column; gap: 6px; min-height: 82px; padding: 16px; border-radius: 18px;
   border: 1px solid var(--hair); background: var(--raised); color: var(--t1); text-align: left;
@@ -237,12 +237,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .t-prog .tb { flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .12); overflow: hidden; }
 .t-prog .tb i { display: block; height: 100%; border-radius: 2px; background: var(--violet); }
 .t-prog span { font: 500 15px/1.3 var(--font); color: var(--violet); }
+.t-prog.all .tb i { background: var(--green); }                                          /* every phone together (1.23) */
+.t-prog.all span { color: var(--green); }
+.t-prog.none span { color: var(--t3); }
 .daycard { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 22px; border: 1px solid var(--hair); background: var(--raised); }
 .daycard h2 { margin: 0 0 4px; font: 600 21px/1.25 var(--font); }
 .meta { margin: 0; font: 400 15px/1.4 var(--font); color: var(--t2); }
 .meta.small { margin-top: 4px; font-size: 13px; color: var(--t3); }
 .meta .warn { color: var(--amber); }
 .mini-map { display: block; width: 100%; height: 190px; border-radius: 16px; border: 1px solid var(--hair); background: var(--bg-map); }
+.go { display: contents; }                                                               /* its lines and buttons lie in the card like the others */
+.btn small { display: block; margin-top: 3px; font: 400 13px/1.3 var(--font); opacity: .75; }
+.done-line { display: flex; align-items: center; gap: 14px; font: 600 17px/1.3 var(--font); color: var(--green); }
+.done-line.none { color: var(--t2); }
+.done-line .tb { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.done-line .tb i { display: block; height: 100%; border-radius: 3px; background: var(--green); }
 .prog-line { font: 500 17px/1.3 var(--font); }
 .prog-missed { margin-top: 6px; font: 400 13px/1.4 var(--font); color: var(--red); }
 .prog-missed.none { color: var(--t3); }

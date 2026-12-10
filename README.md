@@ -11,8 +11,8 @@ turn is missed, and keeps a record of what was really driven.
 ## For the driver
 
 1. Open the app's web address in Safari, then Share → Add to Home Screen.
-2. Open the app: the days are shown straight away as tiles with their length (and how far this phone got).
-   Tap the day (now **ბათუმი 1**, **Turnover ტესტი** and **Turnover 6.5 კმ**; the Tbilisi days are hidden, see `js/days.js`);
+2. Open the app: the days are shown straight away as tiles with their length (and how much of each is driven, below).
+   Tap the day (now **ბათუმი 1** to **ბათუმი 13**, **Turnover ტესტი** and **Turnover 6.5 კმ**; the Tbilisi days are hidden, see `js/days.js`);
    its GPX loads.
    Another route can still be opened from a file (**მარშრუტის ფაილის გახსნა (GPX)**).
 3. Mount the phone, connect the charger, tap **ნავიგაციის დაწყება** (start navigation).
@@ -90,6 +90,49 @@ drawn again every 10 s, as long as the missed stretches really are; stretches un
 The progress is kept on the phone, every 8 s and when the app is closed, for each route; only starting the route again from
 the beginning deletes it, never an update of the app. A phone keeps about 5 MB for the app. When that is full, the GPS
 tracks of other days give up every second point, so that the progress and the notes are always kept (1.21).
+
+## How much of a day is driven (1.23)
+
+The green percentage on a Batumi day's tile, and on its card once it is opened (**გავლილია 25%**, with the driven streets green
+on the small map): the part of the route's length that every phone together has driven, from the drives in the database.
+The same on every phone. Not where a car is along the route: that is the progress line, and the km on the card's button (below).
+
+- **What counts:** the day's own drives, each street the way the route drives it. Two cars over the same streets count once, and
+  starting a route again from the beginning takes nothing away. A street the drives left out counts once
+  any other drive has taken it (a gap sweep, mostly), as on the missed list. Otherwise other routes don't count: the days
+  share streets, and one that nobody has started is at 0%. Practice drives never count.
+- **100%** means nothing is left to drive; until then it is 99% at most. Holes under 25 m are the GPS, not streets.
+- **How fresh:** the start screen reads the drives when the app is opened or comes back to the front, and every 3 minutes. A
+  phone on the road sends its own about every 2 minutes, and at once when the drive is stopped or paused or the app goes into
+  the background. This phone's drives count at once. Without internet the last copy is
+  shown, and a phone that has never read the database shows no percentage rather than 0%.
+- **The Turnover loops** don't have it: in the database one lap looks like another. Their tiles show how far this phone is, in
+  violet, as every tile did before 1.23. Nor do files opened by hand, or the Tbilisi days (driven before the database had the drives).
+- A day added to `js/days.js` gets its percentage by itself. When a day's file is replaced under the same name, the streets already
+  driven that are still in it stay counted.
+
+## Going on where the last drive stopped (1.23)
+
+On a Batumi day the first button says where it goes on: **გაგრძელება 17.1 კმ-დან**, with a white dot there on the small map.
+That is where the car that has come furthest was last driving the route, on whichever phone. So it works on another phone too,
+and on one that has lost its progress. The app leads to that place, and the route goes on from there.
+
+- **Never back to a missed stretch:** the camera may have filmed it while the app was in the background. Missed stretches stay on
+  the list and red on the map, where they can be driven as a gap sweep, and don't count in the percentage.
+- **Not the percentage:** on 10 Dec ბათუმი 1 was left at km 17.1 of 87.1 (20% of the way) with 25% of it driven. The route
+  comes back later to some of the streets that the car has already been along.
+- **Two places** are offered when another phone has come at least 300 m further than this one: first where the last car stopped,
+  under it where this phone did. What lies between was the other phone's to drive, so it isn't on this phone's missed list.
+- **Started again from the beginning:** after 100 m the phone's own new drive comes first and the last car's place second. A
+  restart by mistake loses nothing, and takes no other phone back.
+- **Only driving moves it:** skipping turns, or **გაგრძელება იქიდან, სადაც ვარ** with the car standing, changes nothing for the others.
+- **What the app can't know** is where the car went after the app was put in the background for good. The button then leads to
+  the last place the app saw. If the car filmed further than that, drive to where it really stopped and choose **გაგრძელება
+  იქიდან, სადაც ვარ** in the menu; the stretch between goes on the missed list.
+- **How other phones know:** each drive in the database says where its car last was (`supabase/README.md`). For drives made before
+  1.23 it is worked out from their lines: the first place on the route that is neither driven nor on the missed list. Without
+  internet the last copy is used.
+- **The Turnover loops**, files opened by hand and the Tbilisi days go on from this phone's own progress only, as before.
 
 ## Driver notes
 
@@ -210,6 +253,8 @@ A sweep started on a practice drive is practice too: nothing of it is kept or se
 | Missed a turn | legal way back (one-way streets, OSM turn bans, closed gates and bollards where the street data lists them, U-turns discouraged) to the junction where the car left; a car that drove up a one-way to a closed barrier turns round there and goes back out against the one-way to the junction it came in by (only there, at most 60 m) | `findWayBack` |
 | Coverage | the route is kept in 10 m pieces, ticked off from the car's own GPS track; anything behind the car not ticked is on the missed list | `Navigator.coverage` |
 | Gap sweep | each gap's streets are found again on the street network, put in order (the shortest order there is up to 11 gaps, close to it beyond) and joined by the shortest legal ways; the result is a GPX like any day's, with a note of which parts have to be driven | `js/sweep.js` |
+| How much of a day is driven | the lines of every phone's drives laid back on the route's 10 m pieces (within 4 m, the same way), each piece counted once | `js/done.js`, `Navigator.markLine` |
+| Going on where the last drive stopped | the furthest place where a phone's car was last surely driving the route, from its drive in the database; a phone that takes over there leaves what lies before it to the other one | `stops` in `js/app.js`, `stopOf` in `js/done.js`, `Navigator.takeOver` |
 | Coverage for the map | the ticked pieces joined into stretches, as lines of the route kept within 2 m and packed in 1e-5 degree steps (a whole day: 5-10 KB) | `drivenRanges`, `packLine` |
 
 Street data, one file per city: `data/tbilisi-net.json` (3.9 MB, 1.3 MB compressed) and
@@ -276,6 +321,7 @@ node tests/wayback_check.mjs day.gpx data/tbilisi-net.json    # a way back from 
 node tests/junction_sheet.mjs day.gpx data/tbilisi-net.json out.html all   # one drawing per instruction
 node tests/notes_test.mjs                                     # driver notes: kept, sent, retried, deleted, read back, day reports, coverage
 node tests/cover_check.mjs [day.gpx] [net.json]              # coverage lines for the map: driven stretches, packed and back
+node tests/done_check.mjs [day.gpx] [net.json]               # how much of a day is driven and where it goes on: several cars, the app in the background, every Batumi day
 node tests/sweep_check.mjs                                    # the gap sweep: what is missing, the plan, and simulated drives of it
 node tests/progress_check.mjs [tries]                         # the progress line: the app closed, streets left out, laps, breaks
 node tests/lots_check.mjs [parkings_2gis.geojson]           # both cities' lot files; with 2GIS's file, Batumi corner by corner

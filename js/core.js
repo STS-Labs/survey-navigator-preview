@@ -883,7 +883,7 @@ export function findLap(R) {
   return null;
 }
 
-const PIECE = 10;                      // coverage is kept in 10 m pieces of the route
+export const PIECE = 10;               // coverage is kept in 10 m pieces of the route
 const REACH = 20;                      // metres before a U-turn from which the car may be past it
 // The pace of a drive before there is much of it: 20 km/h with the stops, weighing as much as 10 minutes of driving
 const PACE = { m: 3300, s: 600 };
@@ -914,6 +914,9 @@ export class Navigator {
       }
     }
     this.maxProgress = 0; this.markFrom = null; this.startAlong = null;
+    this.drove = null;           // where along the route the car was last seen driving it: no button moves this (1.23)
+    this.given = [];             // stretches that were another phone's to drive, [[a, b], ...] (takeOver, 1.23)
+    this.again = false;          // this phone started the route again from the beginning (1.23)
     this.lap = this.need ? null : route.lap || null;     // one loop driven several times: { len, laps } (1.21)
     this.odo = 0; this.stood = 0; this.paced = { m: 0, s: 0 };      // metres driven; standing for; metres and seconds for the pace
     this.savedAt = null; this.closedAt = null; this.closedSpeed = 0;        // the last fix before the progress was saved (ms); the same if that was in the middle of a drive; the car's speed then
@@ -952,9 +955,9 @@ export class Navigator {
 
   // Tick off every stretch of the route (any pass) the car is driving right now, in the route's direction. A loop's laps
   // are each driven for themselves: only this one's (1.21; before that one lap counted as all of them)
-  markNear(fix, heading, speed) {
+  markNear(fix, heading, speed, tolC = clamp(fix.acc || 8, 6, 12), reach = 6) {
     if (heading == null || speed < 2) return;
-    const R = this.r, tolC = clamp(fix.acc || 8, 6, 12);
+    const R = this.r;
     const list = this.cells.get(cellKey(Math.floor(fix.x / 25), Math.floor(fix.y / 25)));
     if (!list) return;
     for (const i of list) {
@@ -963,7 +966,17 @@ export class Navigator {
       if (q.d > tolC) continue;
       const al = R.along[i] + q.t * (R.along[i + 1] - R.along[i]);
       if (this.lap && Math.abs(al - this.along) > this.lap.len / 2) continue;
-      this.markRange(al - 6, al + 6);
+      this.markRange(al - reach, al + reach);
+    }
+  }
+
+  // The same from a line of [lon, lat] that a drive left in the database (packLine: within 2 m of its street, rounded to
+  // a metre): every 2 m of it for itself, so that nothing past its ends or round a corner is ticked (1.23)
+  markLine(line) {
+    for (let i = 1; i < line.length; i++) {
+      const [x0, y0] = this.proj.toXY(line[i - 1][1], line[i - 1][0]), [x1, y1] = this.proj.toXY(line[i][1], line[i][0]);
+      const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2), b = bearing(x0, y0, x1, y1);
+      for (let q = 0; n && q <= n; q++) this.markNear({ x: x0 + (x1 - x0) * q / n, y: y0 + (y1 - y0) * q / n }, b, 10, 4, 1.1);
     }
   }
 
@@ -974,7 +987,7 @@ export class Navigator {
     for (let k = 0; k < this.pieces; k++) {
       const a = k * PIECE, b = Math.min(total, a + PIECE);
       if (this.cov[k]) { driven += b - a; continue; }
-      if (b > lim || a < from || (this.needed && !this.needed[k])) continue;
+      if (b > lim || a < from || (this.needed && !this.needed[k]) || this.given.some(([p, q]) => a >= p && a < q)) continue;
       const last = out[out.length - 1];
       if (last && a - last[1] <= PIECE) last[1] = b;
       else out.push([a, b]);
@@ -1046,6 +1059,16 @@ export class Navigator {
     return this.r.total;
   }
 
+  // Go on where another phone has stopped, further on than this one (1.23). What lies between was for that phone to
+  // drive: this one hasn't driven it, and hasn't missed it either. In whole pieces, so that none falls between the two.
+  takeOver(to) {
+    const at = Math.floor(clamp(to, 0, this.r.total) / PIECE) * PIECE, from = Math.floor(Math.max(this.along, this.maxProgress) / PIECE) * PIECE;
+    if (at > from) this.given.push([from, at]);
+    this.along = at; this.maxProgress = Math.max(this.maxProgress, at);
+    this.savedAt = this.closedAt = null;               // not where this phone last saw its car: it comes from somewhere else
+    this.again = false;
+  }
+
   start(along = 0) {
     this.along = clamp(along, 0, this.r.total); this.reached = this.along;
     if (this.startAlong == null) this.startAlong = this.along;
@@ -1060,6 +1083,9 @@ export class Navigator {
     this.maxProgress = clamp(state.maxProgress || this.along, 0, this.r.total);
     if (state.startAlong != null) this.startAlong = state.startAlong;
     this.skips = Array.isArray(state.skips) ? state.skips : [];
+    this.given = Array.isArray(state.given) ? state.given.filter((g) => Array.isArray(g) && g[1] > g[0]) : [];
+    this.again = !!state.again;
+    this.drove = Number.isFinite(state.drove) ? clamp(state.drove, 0, this.r.total) : null;
     if (Array.isArray(state.pace)) this.paced = { m: +state.pace[0] || 0, s: +state.pace[1] || 0 };
     this.savedAt = state.seen || state.at || null;
     this.closedAt = state.open ? this.savedAt : null;                // saved while driving: the car may have gone on since
@@ -1076,7 +1102,8 @@ export class Navigator {
     let bin = '';
     for (const b of bytes) bin += String.fromCharCode(b);
     const cov = typeof btoa === 'function' ? btoa(bin) : Buffer.from(bin, 'binary').toString('base64');
-    return { along: Math.round(this.along * 10) / 10, maxProgress: Math.round(this.maxProgress), startAlong: this.startAlong, skips: this.skips, cov,
+    return { along: Math.round(this.along * 10) / 10, maxProgress: Math.round(this.maxProgress), startAlong: this.startAlong, skips: this.skips, given: this.given, again: this.again,
+      drove: this.drove == null ? null : Math.round(this.drove), cov,
       pace: [Math.round(this.paced.m), Math.round(this.paced.s)], speed: Math.round((this.speed || 0) * 10) / 10,
       seen: this.lastFix ? this.lastFix.t : this.savedAt };           // the last fix: the app can be closed long after it
   }
@@ -1278,6 +1305,7 @@ export class Navigator {
           this.lastGood = Math.max(this.lastGood, sure);
           if (this.markFrom != null && sure - this.markFrom <= 120) this.markRange(this.markFrom, sure);
           this.markFrom = Math.max(this.markFrom ?? sure, sure);
+          if (speed > 2) this.drove = sure;
         }
         this.offCount = 0;
       } else if (++this.offCount >= 2) {

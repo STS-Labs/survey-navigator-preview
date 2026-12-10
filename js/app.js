@@ -7,10 +7,11 @@ import { SURVEY_DAYS, PICKER_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
 import { openGaps, planSweep, MIN_GAP } from './sweep.js';
+import { doneOf, donePct, stopOf } from './done.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.22.0 (10 Dec 2026)';
+const APP_VERSION = '1.23.0 (10 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -94,6 +95,8 @@ let lastSnap = null, lastRawFix = null, lastFixReal = 0, covAt = 0, saveAt = 0, 
 let trace = [], unkept = false;  // the GPS track of the day in hand; whether its progress could not be saved
 let toastTimer = null, paused = false, easeUntil = 0;
 let dayPickerOpen = false;
+// Of each bundled day's file, as this app reads it: { hash, total (m), lap (a turnover loop), done (how much of it is driven, below) }
+let dayMeta = store.get(K.dayMeta, null) || {};
 let rec = null, panel = null;   // the note being recorded; the note card on screen ({ mode, id, edit })
 
 /* ------------------------------------------------------------------ street map + route */
@@ -179,38 +182,20 @@ function renderHome(msg = '') {
   if (!day) {
     h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}${picker}<button class="btn quiet" id="hOpen">${T.openFile}</button>${mapBtn()}${voiceRow()}${phoneRow()}${foot}</div>`;
   } else {
-    const r = day.route, prog = savedProgress(), sw = day.sweep;
-    const started = prog && prog.along > 20;
-    let progHtml = '', over = false;
-    if (sw) {                                          // a gap sweep: what is left of it, and the way back to its day (1.19)
-      const left = makeNav().openNeed();
-      over = !left.gaps;
-      progHtml = `<div class="prog-missed${over ? ' done' : ''}">${T.sweepLeft(left.gaps, T.dist(left.metres))}</div>`;
-    } else if (started) {
-      const missed = missedOf(makeNav()), text = T.missedSummary(missed.length, T.dist(metresOf(missed)).replace(' ', '\u00a0'));
-      const go = day.net && longEnough(missed).length;                         // to the map, where they can be swept
-      progHtml = `<div><div class="prog-line">${T.progress((prog.along / 1000).toFixed(1), (r.total / 1000).toFixed(1), Math.round(prog.along / r.total * 100))}</div>
-        ${go ? `<button class="prog-missed go" id="hMissed">${text}${UI.chev}</button>` : `<div class="prog-missed${missed.length ? '' : ' none'}">${text}</div>`}</div>`;
-    }
-    const back = sw && sw.back ? `<button class="btn${over ? ' primary' : ''}" id="hBack">${esc(T.sweepBack(sw.back.name))}</button>` : '';
+    const r = day.route, sw = day.sweep;
     h.innerHTML = `<div class="wrap">${brandHtml()}${errHtml(msg)}
       <div class="daycard">
         <div><h2>${esc(day.name)}</h2>
           <p class="meta">${sw ? `${T.km((r.total / 1000).toFixed(1))} · ${T.gapsN(sw.gaps)}` : T.stats((r.total / 1000).toFixed(1), r.maneuvers.length - 1)}</p>
           ${sw ? '' : `<p class="meta small">${day.net ? T.matched((r.matched * 100).toFixed(1)) : `<span class="warn">${T.notMatched}</span>`}</p>`}</div>
         <canvas class="mini-map" id="miniMap"></canvas>
-        ${progHtml}${homeSendHtml()}
-        ${over ? back : `<button class="btn primary" id="hStart">${started ? T.continueNav : T.start}</button>${back}`}
-        ${started && !over ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}
+        <div class="go" id="hGo">${goHtml()}</div>
         <button class="btn" id="hChooseDay" aria-expanded="${dayPickerOpen}" aria-controls="dayChoices">${T.chooseDay}</button>
         <button class="btn quiet" id="hOpen">${T.openAnother}</button>
       </div>
       ${mapBtn()}${voiceRow()}${phoneRow()}${picker}${foot}</div>`;
     drawMiniMap($('miniMap'));
-    if ($('hStart')) $('hStart').onclick = () => startNav({});
-    if ($('hBack')) $('hBack').onclick = () => leaveSweep();
-    if ($('hMissed')) $('hMissed').onclick = () => openMap(true);
-    if ($('hRestart')) $('hRestart').onclick = () => { if (confirm(T.restartConfirm)) startNav({ restart: true }); };
+    bindGo();
     $('hChooseDay').onclick = () => {
       dayPickerOpen = !dayPickerOpen;
       $('dayChoices').hidden = !dayPickerOpen;
@@ -230,25 +215,96 @@ function renderHome(msg = '') {
     button.onclick = () => chooseSurveyDay(Number(button.dataset.day));
   });
   fillDayTiles();
+  countDone();
+  refreshCover();
 }
 
-// The bundled days as tiles: length, and how far this phone got on each
+// Where "continue" goes on, in metres along the route (1.23). own: where this phone stopped. on: where the drive that has
+// come furthest stopped, from the drives in the database, when this phone hasn't come that far (or has lost its
+// progress). first: which of them the first button takes: that one, unless this phone started the route again from the
+// beginning; its own is offered too then, so that nobody's progress is ever out of reach. Never a missed stretch: the
+// camera may have filmed it while the app was in the background. over: another phone has come to the route's end.
+// Only on the days that have a percentage: the laps of a loop are this phone's alone.
+const FURTHER = 300;             // m: another phone's stop less further on than this is no other place
+function stops(n = nav || makeNav()) {
+  const along = n.along > 20 ? n.along : null, drives = !day.sweep && day.net && counted(day.name, day.route.lap) ? drivesOf(day.name, day.hash).own : [];
+  let on = Math.max(0, ...drives.filter((c) => c.id !== n.run && isDrive(c)).map(stopOfDrive));
+  if (on < (along || 0) + FURTHER) on = null;
+  const over = on != null && on > day.route.total - 30, own = on == null || n.coverage().driven >= DRIVE_MIN ? along : null;       // (a few metres are no drive to go back to)
+  return { own, on: over ? null : on, over, first: on != null && !over && !(own != null && n.again) ? on : own };
+}
+// Where a drive of the day in hand stopped: as its phone says, or worked out (one of an older version; or of another file
+// of the same day, where the metres are others)
+const worked = new Map();
+function stopOfDrive(c) {
+  if (c.stop != null && c.rh === day.hash) return Math.min(c.stop, day.route.total);
+  const key = `${day.hash}:${c.id}:${c.at}`;
+  if (!worked.has(key)) worked.set(key, stopOf(day, runLines(c).driven, runLines(c).missed));
+  return worked.get(key);
+}
+const goOn = (s = stops(), at = s.first) => ({ takeOver: at != null && at === s.on ? at : null });       // for startNav
+
+// What is done of the day in hand, and the buttons to drive on: the part of its card that other phones' drives change
+let going = null, goShown = '';  // the stops its buttons go on from; what it was last drawn as
+function goHtml() {
+  const r = day.route, sw = day.sweep, n = nav || makeNav(), s = going = stops(n), km = (m) => (m / 1000).toFixed(1);
+  const back = (first) => (sw && sw.back ? `<button class="btn${first ? ' primary' : ''}" id="hBack">${esc(T.sweepBack(sw.back.name))}</button>` : '');
+  if (sw) {                                            // a gap sweep: what is left of it, and the way back to its day (1.19)
+    const left = n.openNeed();
+    return goShown = `<div class="prog-missed${left.gaps ? '' : ' done'}">${T.sweepLeft(left.gaps, T.dist(left.metres))}</div>${homeSendHtml()}
+      ${left.gaps ? `<button class="btn primary" id="hStart">${s.own ? T.continueNav : T.start}</button>` : ''}${back(!left.gaps)}
+      ${left.gaps && s.own ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}`;
+  }
+  // how far this phone is, where there is no percentage of every phone's (two on one card would not agree); its missed list
+  const all = counted(day.name, r.lap), ended = s.over || s.own > r.total - 30;
+  const where = s.own && !all ? T.progress(km(s.own), km(r.total), Math.round(s.own / r.total * 100)) : ended ? T.done : '';
+  let mine = '';
+  if (s.own && n.cov.some((v) => v)) {
+    const missed = missedOf(n), text = T.missedSummary(missed.length, T.dist(metresOf(missed)).replace(' ', '\u00a0'));
+    mine = day.net && longEnough(missed).length ? `<button class="prog-missed go" id="hMissed">${text}${UI.chev}</button>`       // to the map, where they can be swept
+      : `<div class="prog-missed${missed.length ? '' : ' none'}">${text}</div>`;
+  }
+  const button = (id, at, note) => `<button class="btn${id === 'hStart' && !s.over ? ' primary' : ''}" id="${id}">${
+    at == null ? T.start : all && at < r.total - 30 ? T.continueAt(km(at)) : T.continueNav}${note ? `<small>${note}</small>` : ''}</button>`;
+  const both = s.own != null && s.on != null, note = (at) => (both ? (at === s.on ? T.stopLast : T.stopOwn) : ''), second = s.first === s.on ? s.own : s.on;
+  return goShown = `${doneHtml()}${where || mine ? `<div>${where ? `<div class="prog-line">${where}</div>` : ''}${mine}</div>` : ''}${homeSendHtml()}
+    ${s.over && s.own == null ? '' : button('hStart', s.first, note(s.first))}${both ? button('hStart2', second, note(second)) : ''}
+    ${s.own != null || s.on != null || s.over ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}`;
+}
+function bindGo() {
+  const s = going, on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
+  on('hStart', () => startNav(goOn(s)));
+  on('hStart2', () => startNav(goOn(s, s.first === s.on ? s.own : s.on)));
+  on('hBack', () => leaveSweep());
+  on('hMissed', () => openMap(true));
+  on('hRestart', () => { if (confirm(s.own != null ? T.restartConfirm : T.restartDriven(((s.on ?? day.route.total) / 1000).toFixed(1)))) startNav({ restart: true }); });
+}
+
+// The bundled days as tiles: length, and how much of each is driven, by every phone together (1.23); of a turnover
+// loop, how far this phone got
 function dayTiles() {
-  const meta = store.get(K.dayMeta, {});
-  return `<div class="days">${PICKER_DAYS.map(({ number, name }) => {
-    const m = meta[number];
-    return `<button class="tile${day && m && m.hash === day.hash ? ' current' : ''}" data-day="${number}">
-      <span class="t-name">${name ? esc(name) : T.dayNumber(number)}</span>${tileInfo(m)}</button>`;
+  return `<div class="days">${PICKER_DAYS.map((entry) => {
+    const m = dayMeta[entry.number];
+    return `<button class="tile${day && m && m.hash === day.hash ? ' current' : ''}" data-day="${entry.number}">
+      <span class="t-name">${esc(nameOf(entry))}</span>${tileInfo(entry, m)}</button>`;
   }).join('')}</div>`;
 }
+const nameOf = ({ number, name }) => name || T.dayNumber(number);
 
-function tileInfo(m) {
+function tileInfo(entry, m) {
   if (!m) return '<span class="t-km"></span>';
-  const prog = store.get(K.prog(m.hash), null);
-  const along = prog && prog.along > 20 ? prog.along : 0;
-  const pct = Math.min(100, Math.round(along / m.total * 100));
+  const all = counted(nameOf(entry), m.lap), prog = all ? null : store.get(K.prog(m.hash), null);
+  const at = all ? doneOn(entry, m) : m.lap != null && prog && prog.along > 20 ? prog.along : null;
+  const pct = at == null ? null : all ? donePct(at, m.total) : Math.min(100, Math.round(at / m.total * 100));
   return `<span class="t-km">${T.km((m.total / 1000).toFixed(1))}</span>`
-    + (along ? `<span class="t-prog"><span class="tb"><i style="width:${pct}%"></i></span><span>${pct}%</span></span>` : '');
+    + (pct == null ? '' : `<span class="t-prog${all ? ' all' : ''}${pct ? '' : ' none'}"><span class="tb"><i style="width:${pct}%"></i></span><span>${pct}%</span></span>`);
+}
+function showTile(entry) {
+  const tile = document.querySelector(`.tile[data-day="${entry.number}"]`), m = dayMeta[entry.number];
+  if (!tile || !m) return;
+  tile.querySelectorAll('.t-km, .t-prog').forEach((el) => el.remove());
+  tile.insertAdjacentHTML('beforeend', tileInfo(entry, m));
+  tile.classList.toggle('current', !!(day && m.hash === day.hash));
 }
 
 // Lengths come from the app's own reading of each day (the files also carry other lines), worked out
@@ -257,33 +313,110 @@ let tilesChecked = false;
 async function fillDayTiles() {
   if (tilesChecked) return;
   tilesChecked = true;
-  const meta = store.get(K.dayMeta, {});
-  for (const { number } of PICKER_DAYS) {
+  for (const entry of PICKER_DAYS) {
+    const { number } = entry;
     try {
       const text = await loadSurveyDay(number);
-      const hash = hashText(text);
-      if (!meta[number] || meta[number].hash !== hash) {
+      const hash = hashText(text), m = dayMeta[number];
+      if (!m || m.hash !== hash || m.lap == null) {
         const city = netFor(text), netDoc = await loadNetwork(city);
         if (city && !netDoc) { tilesChecked = false; return; }
-        meta[number] = { hash, total: Math.round(prepare(text, netDoc).route.total) };
-        store.set(K.dayMeta, meta);
+        rememberDay(number, hash, prepare(text, netDoc).route);
       }
-      const tile = document.querySelector(`.tile[data-day="${number}"]`);
-      if (tile) {
-        tile.querySelectorAll('.t-km, .t-prog').forEach((el) => el.remove());
-        tile.insertAdjacentHTML('beforeend', tileInfo(meta[number]));
-        tile.classList.toggle('current', !!(day && meta[number].hash === day.hash));
-      }
+      showTile(entry);
     } catch (e) { console.warn('day', number, e); }
     await new Promise((res) => setTimeout(res, 0));
   }
+  countDone();
   if (screen !== 'nav') backfillCoverage();          // with every day's file version known
 }
 
-function rememberDay(number) {
-  const meta = store.get(K.dayMeta, {});
-  meta[number] = { hash: day.hash, total: Math.round(day.route.total) };
-  store.set(K.dayMeta, meta);
+function rememberDay(number, hash = day.hash, route = day.route, done = null) {
+  const was = dayMeta[number] && dayMeta[number].hash === hash ? dayMeta[number] : null;
+  dayMeta[number] = { hash, total: Math.round(route.total), lap: !!route.lap, done: done || (was && was.done) || undefined };
+  store.set(K.dayMeta, dayMeta);
+}
+
+/* ------------------------------------------------------------------ how much of each day is driven (1.23) */
+
+// The percentage of a Batumi day that every phone together has driven, from the drives in the database (js/done.js): on
+// its tile, and once it is opened on its card, with the driven streets green on the small map. The same on every phone;
+// this phone's own drives count at once, without a connection too. Not for a turnover loop, of which one lap looks like
+// another in the database: there the tile goes on showing how far this phone is. Nor for a file opened by hand, or for
+// the Tbilisi days (numbers under 200), most of them driven before the database had the drives.
+// (lap: whether the route is a loop; undefined in what an older version remembered of a day, until fillDayTiles has looked)
+const counted = (name, lap) => !lap && lap !== undefined && PICKER_DAYS.some((x) => x.number > 200 && nameOf(x) === name);
+
+// The drives of a day: by its file's fingerprint or by its name (a day whose file is replaced keeps what was driven of
+// it); those of every other route; and a key that is the same for as long as the figure is
+function drivesOf(name, hash) {
+  const own = [], others = [];
+  for (const c of coverRuns()) (c.rh === hash || c.route === name ? own : others).push(c);
+  const passed = own.flatMap((c) => runLines(c).missed);
+  return { own, passed, others, key: own.length ? hashText([hash, ...[...own, ...(passed.length ? others : [])].map((c) => `${c.id}:${c.at}`)].join()) : null };
+}
+const countUp = (d, { own, passed, others }) => doneOf(d, own.flatMap((c) => runLines(c).driven), passed, passed.length ? others.flatMap((c) => runLines(c).driven) : []);
+// Nobody has driven it: 0, once the database has been read at all
+const untouched = () => (!notes.configured || notes.coverState().at ? 0 : null);
+
+// Of the route in hand, with its driven stretches: { metres, ranges }, or null (not known, or not such a day; nor when
+// its street data could not be loaded: the drives lie on the streets, not on the file's own points)
+let doneNow = { key: null };
+function doneHere() {
+  if (!day || !day.net || day.sweep || !counted(day.name, day.route.lap)) return null;
+  const drives = drivesOf(day.name, day.hash);
+  if (!drives.key) return untouched() == null ? null : { metres: 0, ranges: [] };
+  if (doneNow.key !== drives.key) doneNow = { key: drives.key, ...countUp(day, drives) };
+  return doneNow;
+}
+function doneHtml() {
+  const done = doneHere(), pct = done && donePct(done.metres, day.route.total);
+  return done ? `<div class="done-line${pct ? '' : ' none'}" id="hDone"><span>${T.donePct(pct)}</span><span class="tb"><i style="width:${pct}%"></i></span></div>` : '';
+}
+const inHand = (entry, m) => !!day && day.hash === m.hash && day.name === nameOf(entry);
+// Metres driven of a day, for its tile. Of a day not in hand as last worked out: countDone brings it up to date
+function doneOn(entry, m) {
+  if (inHand(entry, m)) { const done = doneHere(); return done && done.metres; }
+  return drivesOf(nameOf(entry), m.hash).key ? (m.done ? m.done.metres : null) : untouched();
+}
+
+// The days whose drives have changed, one after the other in the background, on the start screen only
+let counting = false, countAgain = false;
+async function countDone() {
+  if (counting) { countAgain = true; return; }
+  counting = true;
+  try {
+    do {
+      countAgain = false;
+      for (const entry of PICKER_DAYS) {
+        if (screen !== 'home') return;
+        const m = dayMeta[entry.number], drives = m && counted(nameOf(entry), m.lap) ? drivesOf(nameOf(entry), m.hash) : null;
+        if (!drives || !drives.key || (m.done && m.done.key === drives.key)) continue;
+        const here = inHand(entry, m) ? doneHere() : null;
+        if (here) { rememberDay(entry.number, m.hash, day.route, { key: drives.key, metres: Math.round(here.metres) }); continue; }
+        const text = await loadSurveyDay(entry.number);
+        if (hashText(text) !== m.hash) continue;         // a new file: fillDayTiles sees to it first
+        const city = netFor(text), netDoc = await loadNetwork(city);
+        if (screen !== 'home' || (city && !netDoc)) return;
+        const d = prepare(text, netDoc);
+        rememberDay(entry.number, m.hash, d.route, { key: drives.key, metres: Math.round(countUp(d, drives).metres) });
+        showTile(entry);
+        await new Promise((res) => setTimeout(res, 30));
+      }
+    } while (countAgain);
+  } catch (e) { console.warn('how much of the days is driven', e); }
+  finally { counting = false; }
+}
+// The drives have changed while the start screen is open: its figures, and nothing else on it (a name may be being typed)
+let doneSeen = -1;
+function showDone() {
+  const seen = notes.coverState().version;
+  if (doneSeen === seen) return;
+  doneSeen = seen;
+  PICKER_DAYS.forEach(showTile);
+  const was = goShown;                                 // (the same again is left alone: a finger may be on a button)
+  if ($('hGo') && goHtml() !== was) { $('hGo').innerHTML = goShown; bindGo(); drawMiniMap($('miniMap')); }
+  countDone();
 }
 
 async function chooseSurveyDay(number) {
@@ -323,22 +456,29 @@ function drawMiniMap(cv) {
     while (i < r.X.length - 1 && r.along[i] < end) { i++; [x, y] = P(i); g.lineTo(x, y); }
     g.stroke();
   }
-  const prog = savedProgress();
-  if (prog && prog.along > 0) {
+  const at = (a) => { const [x, y] = pointAt(r, a); return [ox + (x - x0) * s, hgt - (oy + (y - y0) * s)]; };
+  const paint = (ranges, col) => {
+    g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
+    for (const [a, b] of ranges) { g.moveTo(...at(a)); for (let q = a + 10; q < b; q += 10) g.lineTo(...at(q)); g.lineTo(...at(b)); }
+    g.stroke();
+  };
+  const prog = savedProgress(), done = doneHere();
+  if (done) paint(done.ranges, '#4ade80');             // what every phone has driven of it (1.23)
+  else if (prog && prog.along > 0) {
     g.strokeStyle = '#6c7285'; g.lineWidth = 3; g.beginPath();
     for (let j = 0; j < r.X.length && r.along[j] <= prog.along; j++) { const [x, y] = P(j); if (j) g.lineTo(x, y); else g.moveTo(x, y); }
     g.stroke();
   }
   if (day.sweep) {
-    const n = makeNav(), at = (a) => { const [x, y] = pointAt(r, a); return [ox + (x - x0) * s, hgt - (oy + (y - y0) * s)]; };
-    for (const [ranges, col] of [[n.sweptRanges(), '#4ade80'], [n.openRanges(), '#f87171']]) {
-      g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
-      for (const [a, b] of ranges) { g.moveTo(...at(a)); for (let q = a + 10; q < b; q += 10) g.lineTo(...at(q)); g.lineTo(...at(b)); }
-      g.stroke();
-    }
+    const n = makeNav();
+    paint(n.sweptRanges(), '#4ade80'); paint(n.openRanges(), '#f87171');
   }
   const dot = (j, col) => { const [x, y] = P(j); g.fillStyle = col; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.strokeStyle = '#10121b'; g.lineWidth = 2; g.stroke(); };
   dot(r.X.length - 1, '#f87171'); dot(0, '#4ade80');
+  if (going && going.first != null && going.first < r.total - 30) {        // where "continue" goes on (1.23)
+    const [x, y] = at(going.first);
+    g.beginPath(); g.arc(x, y, 6, 0, 7); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#10121b'; g.lineWidth = 2.5; g.stroke();
+  }
 }
 
 $('file').addEventListener('change', async (ev) => {
@@ -361,9 +501,9 @@ $('file').addEventListener('change', async (ev) => {
 function ensureMap() {
   if (map) return mapLoaded;
   lots = lots || loadLots().catch((e) => { console.warn('parking lots:', e); lots = null; return null; });
-  // at the route's start; without a route (the map screen), over its city
+  // where the drive begins or goes on; without a route (the map screen), over its city
   const city = mapCity();
-  const [lat, lon] = day ? day.proj.toLL(day.route.X[0], day.route.Y[0]) : [city.centre[1], city.centre[0]];
+  const [lat, lon] = day ? day.proj.toLL(...pointAt(day.route, nav ? nav.along : 0)) : [city.centre[1], city.centre[0]];
   map = new maplibregl.Map({
     container: 'map', style: STYLE, center: [lon, lat], zoom: day ? 16 : city.zoom,
     attributionControl: false, maxPitch: 60, fadeDuration: 0, pitchWithRotate: false,
@@ -705,11 +845,13 @@ function tick(now) {
 
 /* ------------------------------------------------------------------ driving */
 
-function startNav({ restart = false, along = null }) {
+// takeOver: go on where another phone has stopped, in metres along the route (stops, 1.23)
+function startNav({ restart = false, takeOver = null, along = null }) {
   unlockSound();
   speak({ type: 'go' }, true);
-  if (restart) { store.del(K.prog(day.hash)); store.del(K.trace(day.hash)); trace = []; nav = makeNav(false); }
+  if (restart) { store.del(K.prog(day.hash)); store.del(K.trace(day.hash)); trace = []; nav = makeNav(false); nav.again = !day.sweep; }
   else if (!nav) nav = makeNav(true);
+  if (takeOver != null) nav.takeOver(takeOver);
   nav.start(along ?? nav.along);
   screen = 'nav'; setPaused(false);
   $('home').hidden = true; $('navUi').hidden = false;
@@ -720,8 +862,8 @@ function startNav({ restart = false, along = null }) {
   const fresh = !map;
   const loaded = ensureMap();                       // creates the map and the car at once
   carMarker.getElement().style.display = '';
-  if (!fresh && !view.cur) {                        // the map was opened for the notes map first: to the route's start
-    const [lat, lon] = day.proj.toLL(day.route.X[0], day.route.Y[0]);
+  if (!fresh && !view.cur) {                        // the map was opened for the notes map first: to where the drive begins
+    const [lat, lon] = day.proj.toLL(...pointAt(day.route, nav.along));
     carMarker.setLngLat([lon, lat]);
     map.jumpTo({ center: [lon, lat], zoom: 16, bearing: 0, pitch: 0 });
   }
@@ -851,7 +993,7 @@ function handleFix(fix) {
   if (now - covAt > (nav.need ? 3000 : 10000)) refreshCoverage();          // a sweep's red turns green soon after the car has passed
   if (now - saveAt > 8000) saveProgress();
   if (now - traceAt > 60000) saveTrace();
-  if (now - coverPutAt > 120000) putCoverage();
+  if (now - coverPutAt > 120000) putCoverage(false);
 }
 
 function onEvent(e) {
@@ -1802,8 +1944,9 @@ notes.subscribe(() => {
   if ($('mSendNow')) $('mSendNow').hidden = !(s.notes + s.reports);
   if (screen === 'map') { renderPins(); drawCoverage(); renderMapBar(); renderLayers(); if (nm.fitted !== true) fitMap(false); renderDock(); }
   else if (screen === 'nav') renderPins();               // other phones' notes, read again
+  else showDone();
 });
-window.addEventListener('online', () => { notes.wake(); if (screen !== 'home') { refreshShared(true); refreshCover(true); } });
+window.addEventListener('online', () => { notes.wake(); if (screen !== 'home') refreshShared(true); refreshCover(true); });
 
 /* ------------------------------------------------------------------ the map (1.15 notes map; 1.17 everything) */
 
@@ -1811,9 +1954,10 @@ window.addEventListener('online', () => { notes.wake(); if (screen !== 'home') {
 // each a layer that can be switched off (the choice is remembered). From the start screen, back with the
 // arrow. The notes are read again on the way in, and every 3 minutes while it is open (and while driving);
 // the coverage in full on the way in, then only what changed, every 3 minutes. Without a connection the last
-// copy is shown.
+// copy is shown. The start screen needs the coverage too, for its percentages (1.23): in full once after the app is
+// opened, then what changed; never while driving.
 const nm = { fitted: false, bound: false, layersOpen: false, city: 'tbilisi' };
-let sharedTry = 0, coverTry = 0;
+let sharedTry = 0, coverTry = 0, coverRead = false;
 function refreshShared(soon = false) {
   if (!notes.configured) return;
   const t = Date.now();
@@ -1822,15 +1966,16 @@ function refreshShared(soon = false) {
   notes.fetchShared();
 }
 function refreshCover(soon = false, full = false) {
-  if (!notes.configured || screen !== 'map' || !settings.layers.cov) return;
+  if (!notes.configured || screen === 'nav' || (screen === 'map' && !settings.layers.cov)) return;
   const t = Date.now();
   if (t - coverTry < (soon ? 15000 : SHARED_EVERY)) return;
   coverTry = t;
-  notes.fetchCoverage(full);
+  notes.fetchCoverage(full || !coverRead).then(() => { coverRead = coverRead || !notes.coverState().err; });
 }
 setInterval(() => {
-  if (screen === 'home' || document.visibilityState !== 'visible') return;
-  refreshShared(); refreshCover();
+  if (document.visibilityState !== 'visible') return;
+  if (screen !== 'home') refreshShared();
+  refreshCover();
 }, 30000);
 
 // On the start screen: a card of its own, not one more grey button
@@ -2077,6 +2222,7 @@ $('nmCity').querySelectorAll('button').forEach((b) => { b.onclick = () => choose
 // Less than this driven is no drive, only the app opened at a desk and a street skipped to see what happens: what
 // it "missed" is not missing (1.19). What was driven always counts, however little.
 const DRIVE_MIN = 100;           // m
+const isDrive = (c) => (c.drivenKm || 0) * 1000 >= DRIVE_MIN;
 // Every drive's lines, this phone's and every other phone's as last read, unpacked once per change
 const coverRuns = () => [...notes.coverMine, ...notes.coverOthers];
 const unpacked = new Map();
@@ -2085,7 +2231,7 @@ function runLines(c) {
   if (!unpacked.has(key)) {
     const get = (k) => (Array.isArray(c[k]) ? c[k] : []).map(unpackLine).filter((l) => l.length > 1);
     for (const old of unpacked.keys()) if (old.startsWith(c.id + ':')) unpacked.delete(old);
-    unpacked.set(key, { driven: get('driven'), missed: (c.drivenKm || 0) * 1000 < DRIVE_MIN ? [] : get('missed') });
+    unpacked.set(key, { driven: get('driven'), missed: isDrive(c) ? get('missed') : [] });
   }
   return unpacked.get(key);
 }
@@ -2155,10 +2301,10 @@ async function backfillCoverage() {
   if (backfilling) return;
   backfilling = true;
   try {
-    const meta = store.get(K.dayMeta, {}), mine = new Map(notes.coverMine.map((c) => [c.id, c]));
+    const mine = new Map(notes.coverMine.map((c) => [c.id, c]));
     const todo = day ? [{ hash: day.hash, current: true }] : [];
     for (const { number } of SURVEY_DAYS) {
-      const m = meta[number];
+      const m = dayMeta[number];
       if (m && !(day && m.hash === day.hash)) todo.push({ hash: m.hash, number });
     }
     for (const t of todo) {
@@ -2408,7 +2554,7 @@ function beginSweep() {
 function backOf(d) {
   if (!d) return null;
   if (d.sweep) return d.sweep.back;                    // planned again while sweeping: still the same day
-  const meta = store.get(K.dayMeta, {}), number = Object.keys(meta).find((k) => meta[k].hash === d.hash);
+  const number = Object.keys(dayMeta).find((k) => dayMeta[k].hash === d.hash);
   return { name: d.name, hash: d.hash, number: number == null ? null : Number(number) };
 }
 // Back to that day, as it was left; drive: straight on from where it stopped (unless it was over)
@@ -2437,7 +2583,7 @@ async function leaveSweep(drive = false) {
     return;
   }
   const prog = savedProgress();
-  if (drive && !(prog && prog.along > day.route.total - 30)) startNav({}); else renderHome();
+  if (drive && !(prog && prog.along > day.route.total - 30)) startNav(goOn()); else renderHome();
 }
 // On a practice drive: nothing is kept, and the simulated car drives on from where it is. was: the practised day
 // it goes back to, as it was left.
@@ -2552,14 +2698,15 @@ function saveProgress(open = screen === 'nav' && !paused) {
   unkept = !kept;
 }
 
-// This drive's coverage, for the map (1.17): every 2 minutes while driving, and whenever the drive stops. Never
-// from a practice drive.
+// This drive's coverage, for the map (1.17): every 2 minutes while driving, and at once whenever the drive stops or the
+// app goes out of sight (stopped). Never from a practice drive.
 let coverPutAt = 0;
-function putCoverage() {
+function putCoverage(stopped = true) {
   if (!nav || !day || sim) return;
   coverPutAt = Date.now();
   const c = coverOf(nav, day, nav.run, trace.length ? trace[0][0] * 1000 : null), prog = savedProgress();
   if (c) notes.putCoverage({ ...c, pat: (prog && prog.at) || 0 });
+  if (stopped) notes.sendCoverage();
 }
 // A drive's driven and missed stretches, as lines of the route itself: never the GPS track, so nothing of the
 // way to the start, or anywhere else off the route
@@ -2569,7 +2716,8 @@ function coverOf(n, d, run, started) {
   const drove = c.driven >= DRIVE_MIN, driven = pack(n.drivenRanges()), missed = drove ? pack(c.missed) : [];
   if (!driven.length && !missed.length) return null;
   return { id: run, rh: d.hash, route: d.name, routeKm: r2(R.total / 1000), drivenKm: r2(c.driven / 1000), started,
-    driven, missed, drivenM: Math.round(c.driven), missedM: drove ? Math.round(c.missedMeters) : 0 };
+    driven, missed, drivenM: Math.round(c.driven), missedM: drove ? Math.round(c.missedMeters) : 0,
+    stop: n.need || n.drove == null ? null : Math.round(n.drove) };         // where every other phone goes on (1.23)
 }
 function saveTrace() {
   if (!day || sim) return;
@@ -2578,7 +2726,7 @@ function saveTrace() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { if (rec) finishNote(true); saveProgress(); saveTrace(); if (screen === 'nav') putCoverage(); }
-  else { if (screen === 'nav') keepAwake(); notes.wake(); if (screen !== 'home') refreshShared(); }
+  else { if (screen === 'nav') keepAwake(); notes.wake(); if (screen !== 'home') refreshShared(); else refreshCover(true); }
 });
 window.addEventListener('pagehide', () => { saveProgress(); saveTrace(); if (screen === 'nav') putCoverage(); });
 
@@ -2820,6 +2968,9 @@ window.__sn = {
   putCoverage: () => putCoverage(), backfill: () => backfillCoverage(), fetchCoverage: (full = true) => notes.fetchCoverage(full),
   get cover() { return { mine: notes.coverMine.length, others: notes.coverOthers.length, state: notes.coverState(), lines: coverLines().driven.length, km: Object.fromEntries(NETS.map((c) => [c.id, cityKm(c)])) }; },
   get shared() { return notes.others; }, get sharedState() { return notes.sharedState(); }, fetchShared: () => notes.fetchShared(),
+  // how much of each day is driven (1.23)
+  get stops() { return day ? stops() : null; },
+  get done() { return { here: doneHere(), days: Object.fromEntries(PICKER_DAYS.map((x) => [x.number, dayMeta[x.number] && counted(nameOf(x), dayMeta[x.number].lap) ? doneOn(x, dayMeta[x.number]) : null])) }; },
   // the gap sweep (1.19)
   get gaps() { return { map: mapGaps(), view: gapsInView().length, missed: missedNow(), day: nav ? dayGaps() : [] }; },
   planOnMap: () => planOnMap(), planInMenu: () => planDay('menu', nav), beginSweep: () => beginSweep(), leaveSweep: (drive) => leaveSweep(drive),

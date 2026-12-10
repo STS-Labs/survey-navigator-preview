@@ -3,7 +3,8 @@
 The phones send driver notes here as soon as they are saved, and a day report when the day is finished.
 Since app version 1.15 they also read every phone's notes back, for the map and for other cars' notes
 along the route. Since 1.17 they send their coverage while driving and read every phone's back, for the
-map's coverage layer. Since 1.19 any phone can delete any note on the map. Drivers don't sign in. The team
+map's coverage layer, and since 1.23 for how much of each day is driven and where its last drive stopped (on
+the start screen; nothing to set up in the database). Since 1.19 any phone can delete any note on the map. Drivers don't sign in. The team
 reads and searches everything in the Supabase dashboard. The rules are in `migrations/`, in this order:
 `20261207190000_driver_notes.sql`, `20261208120000_phones_read_notes.sql`, `20261208150000_coverage.sql`,
 `20261210120000_remove_notes.sql`.
@@ -22,7 +23,7 @@ another phone's note.
 | `day_reports` | One row per finished day and phone: driven km, coverage, missed stretches, and the GPX files below |
 | bucket `clips` | Voice clips, `clips/<note id>.m4a` (from an iPhone; `.webm` from Chrome on Android). Public since 1.15: a clip plays from its address |
 | bucket `tracks` | Each day's driven track and missed stretches, as GPX |
-| `coverage` | Since 1.17: one row per phone and drive of a route: the driven and missed stretches as lines of the planned route (never the GPS track), driven km, the phone's name and the route. Updated about every 2 minutes while driving |
+| `coverage` | Since 1.17: one row per phone and drive of a route: the driven and missed stretches as lines of the planned route (never the GPS track), driven km, the phone's name and the route. Since 1.23 the last entry of `missed` says where the car last was, in metres along the route: `{"stop": 17123}` (older versions of the app pass over it). Updated about every 2 minutes while driving, and at once when the drive stops |
 
 ## Who can do what
 
@@ -35,7 +36,7 @@ another phone's note.
 - **Phones read** every phone's notes from the last 90 days through `list_notes()`: when and where, the
   type, the text, the phone's name, the route, the status and the clip's file name. They play the clips
   from the public bucket. Since 1.17 they also read every phone's coverage through `list_coverage()`:
-  the phone's name, the route, when the drive started, its km and its lines. Deleted notes, the phones'
+  the phone's name, the route, when the drive started, its km, its lines and where it stopped. Deleted notes, the phones'
   keys, the day reports and the tables themselves stay closed.
 - **The team** works in the Supabase dashboard:
   - Searching: in the Table Editor, open `notes_list` and filter by text, street, type, route, phone,

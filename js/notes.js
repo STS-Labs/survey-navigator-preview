@@ -196,15 +196,16 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   const dropReportFiles = (r) => { for (const part of ['driven', 'missed']) files.del(`gpx:${r.id}-${part}`).catch(() => {}); };
 
   // A drive's coverage, new or grown: { id (one per drive of a route), rh, route, routeKm, drivenKm, started,
-  // driven, missed (packed lines), drivenM, missedM }. Nothing changes if the metres haven't.
+  // driven, missed (packed lines), drivenM, missedM, stop (where the car last was, in metres along the route; null if
+  // not known) }. Nothing changes if the metres haven't.
   function putCoverage(fields) {
     let c = cover.find((x) => x.id === fields.id);
-    if (c && c.drivenM === fields.drivenM && c.missedM === fields.missedM && c.route === fields.route) {
+    if (c && c.drivenM === fields.drivenM && c.missedM === fields.missedM && c.route === fields.route && (c.stop ?? null) === (fields.stop ?? null)) {
       if (fields.pat > (c.pat || 0)) { c.pat = fields.pat; saveCover(); }
       return c;
     }
     if (!c) { c = { id: fields.id, v: 0, sv: 0 }; cover.push(c); }
-    Object.assign(c, fields, { v: c.v + 1, at: now() });
+    Object.assign(c, fields, { v: c.v + 1, at: now(), asap: false });
     cover.sort((a, b) => a.at - b.at);
     while (cover.length > MAX_COVER) {
       const i = cover.findIndex((x) => x.sv >= x.v);
@@ -214,6 +215,15 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     coverVersion++;
     saveCover(); plan(); emit();
     return c;
+  }
+
+  // The drive has stopped, or the app is going out of sight: what waits goes out now, not in 20 s. The phone may be put
+  // away next, and another one is to go on from where this one stopped (1.23)
+  function sendCoverage() {
+    const waiting = cover.filter((c) => c.sv < c.v);
+    if (!waiting.length) return;
+    for (const c of waiting) c.asap = true;
+    flush();
   }
 
   // Notes deleted before they ever went out, and old notes long since sent, are let go
@@ -318,9 +328,10 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
   const coverRow = (c) => ({
     id: c.id, phone: phone || null, route: String(c.route || '-').slice(0, 120), route_hash: c.rh ? String(c.rh).slice(0, 40) : null,
     route_km: c.routeKm ?? null, driven_km: c.drivenKm ?? null, started_at: c.started ? iso(c.started) : null,
-    driven: c.driven || [], missed: c.missed || [],
+    // where it stopped goes with the missed lines (1.23): the table has no column for it, and older apps pass over it
+    driven: c.driven || [], missed: [...(c.missed || []), ...(c.stop == null ? [] : [{ stop: c.stop }])],
   });
-  const coverDue = (c) => Math.max((c.at || 0) + COVER_HOLD, c.retryAt || 0);
+  const coverDue = (c) => Math.max(c.asap ? 0 : (c.at || 0) + COVER_HOLD, c.retryAt || 0);
   async function sendCover(c) {
     const v = c.v;
     await rpc('save_coverage', { cov: coverRow(c), device_key: device });
@@ -462,8 +473,11 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     id: r.id, phone: r.phone || '', route: r.route || '', rh: r.route_hash || '',
     routeKm: r.route_km == null ? null : Number(r.route_km), drivenKm: r.driven_km == null ? null : Number(r.driven_km),
     started: r.started_at ? Date.parse(r.started_at) : null, at: Date.parse(r.updated_at),
-    driven: r.driven, missed: Array.isArray(r.missed) ? r.missed : [], shared: true,
+    driven: r.driven, missed: Array.isArray(r.missed) ? r.missed.filter(Array.isArray) : [], shared: true,
+    stop: stopIn(r.missed),
   });
+  // where the drive stopped, in metres along its route; null from a version before 1.23
+  const stopIn = (missed) => { const s = Array.isArray(missed) && missed.find((m) => m && m.stop >= 0); return s && Number.isFinite(s.stop) ? s.stop : null; };
 
   // Everything (full), or only what changed since the last read. A failure keeps the last copy.
   async function fetchCoverage(full = false) {
@@ -533,7 +547,7 @@ export function createNotes({ url = '', key = '', storage, files, fetch: request
     get coverOthers() { const mine = new Set(cover.map((c) => c.id)); return coverShared.list.filter((c) => !mine.has(c.id)); },
     coverState: () => ({ at: coverShared.at, busy: coverStatus.busy, err: coverStatus.err, missing: coverStatus.missing,
       version: coverVersion, waiting: cover.filter((c) => c.sv < c.v).length }),
-    putCoverage, fetchCoverage,
+    putCoverage, sendCoverage, fetchCoverage,
     forRoute: (rh) => notes.filter((n) => !n.del && !n.gone && n.rh === rh),
     byId: (id) => { const n = find(id); return n && !n.del && !n.gone ? n : null; },
     isSent: (id) => { const n = find(id); return !!n && n.sv >= n.v; },
