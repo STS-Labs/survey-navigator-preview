@@ -41,6 +41,21 @@ export const SURVEY_DAYS = [
   // Gorgasali, Tavdadebuli, Rustaveli roundabout, K. Gamsakhurdia; 6.53 km a lap, 6 laps (39.2 km); one
   // continuous route (Google Maps on the phone can only do it with stops)
   { number: 203, name: 'Turnover 6.5 კმ', file: 'data/routes/batumi_turnover_6_5km.gpx' },
+  // days 2-13 (10 Dec 2026, Zuka's OK the same day): plan (iii) at W = 10 m, the "fewest" days 02-13 of
+  // batumi-parking routes commit a574685 (routes/out/city/option3/w10/fewest/dayNN/route.gpx), bundled unchanged.
+  // Numbered 210 + the day (204-211 are left for more turnover loops)
+  { number: 212, name: 'ბათუმი 2', file: 'data/routes/batumi_day_02.gpx' },
+  { number: 213, name: 'ბათუმი 3', file: 'data/routes/batumi_day_03.gpx' },
+  { number: 214, name: 'ბათუმი 4', file: 'data/routes/batumi_day_04.gpx' },
+  { number: 215, name: 'ბათუმი 5', file: 'data/routes/batumi_day_05.gpx' },
+  { number: 216, name: 'ბათუმი 6', file: 'data/routes/batumi_day_06.gpx' },
+  { number: 217, name: 'ბათუმი 7', file: 'data/routes/batumi_day_07.gpx' },
+  { number: 218, name: 'ბათუმი 8', file: 'data/routes/batumi_day_08.gpx' },
+  { number: 219, name: 'ბათუმი 9', file: 'data/routes/batumi_day_09.gpx' },
+  { number: 220, name: 'ბათუმი 10', file: 'data/routes/batumi_day_10.gpx' },
+  { number: 221, name: 'ბათუმი 11', file: 'data/routes/batumi_day_11.gpx' },
+  { number: 222, name: 'ბათუმი 12', file: 'data/routes/batumi_day_12.gpx' },
+  { number: 223, name: 'ბათუმი 13', file: 'data/routes/batumi_day_13.gpx' },
 ];
 
 // The tiles on the choose-day screen: only the days not marked hidden. Hidden days keep their files, their saved
