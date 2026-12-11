@@ -12,7 +12,7 @@ turn is missed, and keeps a record of what was really driven.
 
 1. Open the app's web address in Safari, then Share → Add to Home Screen.
 2. Open the app: the first time, the routes are shown as tiles with their length (and how much of each is driven, below).
-   Tap one (now **ბათუმი 1** to **ბათუმი 13**, **Turnover ტესტი** and **Turnover 6.5 კმ**; the Tbilisi days are hidden, see `js/days.js`);
+   Tap one (now **ბათუმი 1** to **ბათუმი 13**, **Turnover ტესტი**, **Turnover 6.5 კმ** and **Turnover day 2**; the Tbilisi days are hidden, see `js/days.js`);
    its card opens. Later the app starts on the card of the route last chosen. Above the card, **მარშრუტები** puts the list of
    routes in its place (and the card back), and **რუკა** opens the map. A GPX file can't be opened by hand any more (1.24).
 3. Mount the phone, connect the charger, tap **ნავიგაციის დაწყება** (start navigation).
