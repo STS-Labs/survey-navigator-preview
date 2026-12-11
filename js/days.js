@@ -41,6 +41,13 @@ export const SURVEY_DAYS = [
   // Gorgasali, Tavdadebuli, Rustaveli roundabout, K. Gamsakhurdia; 6.53 km a lap, 6 laps (39.2 km); one
   // continuous route (Google Maps on the phone can only do it with stops)
   { number: 203, name: 'Turnover 6.5 კმ', file: 'data/routes/batumi_turnover_6_5km.gpx' },
+  // turnover day 2 (11 Dec 2026, batumi-parking-turnover routes/turnover-day2): the owner's Google Maps route, turn for
+  // turn - Ninoshvili, Melikishvili, Zurab Gorgiladze, Javakhishvili, Sherif Khimshiashvili SW past Grand Mall, round the
+  // small roundabout and back NE, Javakhishvili, Gorgasali, Haidar Abashidze, Parnavaz Mepe, Baratashvili, Zubalashvili,
+  // K. Gamsakhurdia, Rustaveli roundabout, K. Gamsakhurdia; one lap, 9.73 km. Two of its turns are banned in OSM and
+  // driven by Google Maps (plan_check lists them): Javakhishvili straight on SE at the McDrive, Baratashvili left onto
+  // Zubalashvili
+  { number: 204, name: 'Turnover day 2', file: 'data/routes/batumi_turnover_day2.gpx' },
   // days 2-13 (10 Dec 2026, Zuka's OK the same day): plan (iii) at W = 10 m, the "fewest" days 02-13 of
   // batumi-parking routes commit a574685 (routes/out/city/option3/w10/fewest/dayNN/route.gpx), bundled unchanged.
   // Numbered 210 + the day (204-211 are left for more turnover loops)
