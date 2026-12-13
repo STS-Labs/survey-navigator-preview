@@ -7,11 +7,11 @@ import { SURVEY_DAYS, PICKER_DAYS, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
 import { openGaps, planSweep, MIN_GAP } from './sweep.js';
-import { doneOf, donePct, stopOf } from './done.js';
+import { stopOf, reachOf, reachPct, END } from './done.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.25.0 (11 Dec 2026)';
+const APP_VERSION = '1.26.0 (13 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -228,24 +228,27 @@ function renderHome(msg = '') {
 // Only on the days that have a percentage: the laps of a loop are this phone's alone.
 const FURTHER = 300;             // m: another phone's stop less further on than this is no other place
 function stops(n = nav || makeNav()) {
-  const along = n.along > 20 ? n.along : null, drives = !day.sweep && day.net && counted(day.name, day.route.lap) ? drivesOf(day.name, day.hash).own : [];
-  let on = Math.max(0, ...drives.filter((c) => c.id !== n.run && isDrive(c)).map(stopOfDrive));
+  const along = n.along > 20 ? n.along : null;
+  let on = countedHere() ? furthest(day, drivesOf(day.name, day.hash), n.run) : 0;
   if (on < (along || 0) + FURTHER) on = null;
-  const over = on != null && on > day.route.total - 30, own = on == null || n.coverage().driven >= DRIVE_MIN ? along : null;       // (a few metres are no drive to go back to)
+  const over = on != null && on > day.route.total - END, own = on == null || n.coverage().driven >= DRIVE_MIN ? along : null;       // (a few metres are no drive to go back to)
   return { own, on: over ? null : on, over, first: on != null && !over && !(own != null && n.again) ? on : own };
 }
-// Where a drive of the day in hand stopped: as its phone says, or worked out (one of an older version; or of another file
-// of the same day, where the metres are others)
+// Where a drive of a day stopped (d: the day in hand, or another as prepare reads it): as its phone says, or worked out
+// (one of an older version; or of another file of the same day, where the metres are others)
 const worked = new Map();
-function stopOfDrive(c) {
-  if (c.stop != null && c.rh === day.hash) return Math.min(c.stop, day.route.total);
-  const key = `${day.hash}:${c.id}:${c.at}`;
-  if (!worked.has(key)) worked.set(key, stopOf(day, runLines(c).driven, runLines(c).missed));
+const trusted = (c, hash) => c.stop != null && c.rh === hash;
+function stopOfDrive(c, d = day) {
+  if (trusted(c, d.hash)) return Math.min(c.stop, d.route.total);
+  const key = `${d.hash}:${c.id}:${c.at}`;
+  if (!worked.has(key)) worked.set(key, stopOf(d, runLines(c).driven, runLines(c).missed));
   return worked.get(key);
 }
+// The furthest place the drives of a day have come to, but for this phone's drive `run` (its own place counts instead)
+const furthest = (d, drives, run = null) => Math.max(0, ...drives.filter((c) => c.id !== run && isDrive(c)).map((c) => stopOfDrive(c, d)));
 const goOn = (s = stops(), at = s.first) => ({ takeOver: at != null && at === s.on ? at : null });       // for startNav
 
-// What is done of the day in hand, and the buttons to drive on: the part of its card that other phones' drives change
+// How far the day in hand has got, and the buttons to drive on: the part of its card that other phones' drives change
 let going = null, goShown = '';  // the stops its buttons go on from; what it was last drawn as
 function goHtml() {
   const r = day.route, sw = day.sweep, n = nav || makeNav(), s = going = stops(n), km = (m) => (m / 1000).toFixed(1);
@@ -257,7 +260,7 @@ function goHtml() {
       ${left.gaps && s.own ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}`;
   }
   // how far this phone is, where there is no percentage of every phone's (two on one card would not agree); its missed list
-  const all = counted(day.name, r.lap), ended = s.over || s.own > r.total - 30;
+  const all = counted(day.name, r.lap), ended = s.over || s.own > r.total - END;
   const where = s.own && !all ? T.progress(km(s.own), km(r.total), Math.round(s.own / r.total * 100)) : ended ? T.done : '';
   let mine = '';
   if (s.own && n.cov.some((v) => v)) {
@@ -268,7 +271,7 @@ function goHtml() {
   const button = (id, at, note) => `<button class="btn${id === 'hStart' && !s.over ? ' primary' : ''}" id="${id}">${
     at == null ? T.start : T.continueNav}${note ? `<small>${note}</small>` : ''}</button>`;
   const both = s.own != null && s.on != null, note = (at) => (both ? (at === s.on ? T.stopLast : T.stopOwn) : ''), second = s.first === s.on ? s.own : s.on;
-  return goShown = `${doneHtml()}${where || mine ? `<div>${where ? `<div class="prog-line">${where}</div>` : ''}${mine}</div>` : ''}${homeSendHtml()}
+  return goShown = `${doneHtml(reachHere(n))}${where || mine ? `<div>${where ? `<div class="prog-line">${where}</div>` : ''}${mine}</div>` : ''}${homeSendHtml()}
     ${s.over && s.own == null ? '' : button('hStart', s.first, note(s.first))}${both ? button('hStart2', second, note(second)) : ''}
     ${s.own != null || s.on != null || s.over ? `<button class="btn" id="hRestart">${T.restart}</button>` : ''}`;
 }
@@ -281,8 +284,8 @@ function bindGo() {
   on('hRestart', () => { if (confirm(s.own != null ? T.restartConfirm : T.restartDriven(((s.on ?? day.route.total) / 1000).toFixed(1)))) startNav({ restart: true }); });
 }
 
-// The bundled days as tiles: length, and how much of each is driven, by every phone together (1.23); of a turnover
-// loop, how far this phone got
+// The bundled days as tiles: length, and how far each has got, every phone together (1.23; since 1.26 where the car that
+// came furthest stopped); of a turnover loop, how far this phone got
 function dayTiles() {
   return `<div class="days">${PICKER_DAYS.map((entry) => {
     const m = dayMeta[entry.number];
@@ -295,8 +298,8 @@ const nameOf = ({ number, name }) => name || T.dayNumber(number);
 function tileInfo(entry, m) {
   if (!m) return '<span class="t-km"></span>';
   const all = counted(nameOf(entry), m.lap), prog = all ? null : store.get(K.prog(m.hash), null);
-  const at = all ? doneOn(entry, m) : m.lap != null && prog && prog.along > 20 ? prog.along : null;
-  const pct = at == null ? null : all ? donePct(at, m.total) : Math.min(100, Math.round(at / m.total * 100));
+  const at = all ? reachOn(entry, m) : m.lap != null && prog && prog.along > 20 ? prog.along : null;
+  const pct = at == null ? null : all ? reachPct(at, m.total) : Math.min(100, Math.round(at / m.total * 100));
   return `<span class="t-km">${T.km((m.total / 1000).toFixed(1))}</span>`
     + (pct == null ? '' : `<span class="t-prog${all ? ' all' : ''}${pct ? '' : ' none'}"><span class="tb"><i style="width:${pct}%"></i></span><span>${pct}%</span></span>`);
 }
@@ -338,50 +341,53 @@ function rememberDay(number, hash = day.hash, route = day.route, done = null) {
   store.set(K.dayMeta, dayMeta);
 }
 
-/* ------------------------------------------------------------------ how much of each day is driven (1.23) */
+/* ------------------------------------------------------------------ how far each day has got (1.23, 1.26) */
 
-// The percentage of a Batumi day that every phone together has driven, from the drives in the database (js/done.js): on
-// its tile, and once it is opened on its card, with the driven streets green on the small map. The same on every phone;
-// this phone's own drives count at once, without a connection too. Not for a turnover loop, of which one lap looks like
-// another in the database: there the tile goes on showing how far this phone is. Nor for a file opened by hand, or for
-// the Tbilisi days (numbers under 200), most of them driven before the database had the drives.
+// How far a Batumi day has got, every phone together: on its tile, and once it is opened on its card, green on the small
+// map up to there. Since 1.26 it is the place "continue" goes on from: where the car that has come furthest stopped, on
+// whichever phone (js/done.js); until then it was how much of the route the drives had taken, which a street passed by
+// held back. This phone's own place counts at once, without a connection too. Not for a turnover loop, of which one lap
+// looks like another in the database: there the tile goes on showing how far this phone is. Nor for a file opened by hand,
+// or for the Tbilisi days (numbers under 200), most of them driven before the database had the drives.
 // (lap: whether the route is a loop; undefined in what an older version remembered of a day, until fillDayTiles has looked)
 const counted = (name, lap) => !lap && lap !== undefined && PICKER_DAYS.some((x) => x.number > 200 && nameOf(x) === name);
+// The day in hand is such a day (and its street data is loaded: a drive's lines lie on the streets, not on the file's points)
+const countedHere = () => !!day && !day.sweep && !!day.net && counted(day.name, day.route.lap);
 
-// The drives of a day: by its file's fingerprint or by its name (a day whose file is replaced keeps what was driven of
-// it); those of every other route; and a key that is the same for as long as the figure is
-function drivesOf(name, hash) {
-  const own = [], others = [];
-  for (const c of coverRuns()) (c.rh === hash || c.route === name ? own : others).push(c);
-  const passed = own.flatMap((c) => runLines(c).missed);
-  return { own, passed, others, key: own.length ? hashText([hash, ...[...own, ...(passed.length ? others : [])].map((c) => `${c.id}:${c.at}`)].join()) : null };
-}
-const countUp = (d, { own, passed, others }) => doneOf(d, own.flatMap((c) => runLines(c).driven), passed, passed.length ? others.flatMap((c) => runLines(c).driven) : []);
+// The drives of a day, every phone's: by its file's fingerprint or by its name (a day whose file is replaced keeps them)
+const drivesOf = (name, hash) => coverRuns().filter((c) => c.rh === hash || c.route === name);
+// The same for as long as how far they have come is (run: this phone's drive of the day, whose own place counts instead)
+const reachKey = (hash, run, drives) => hashText([hash, run || '', ...drives.map((c) => `${c.id}:${c.at}`)].join());
 // Nobody has driven it: 0, once the database has been read at all
 const untouched = () => (!notes.configured || notes.coverState().at ? 0 : null);
+// This phone's own place on a day (its navigator, or its saved progress): 0 where it hasn't driven it
+const ownAt = (p) => (p && p.along > 20 ? p.along : 0);
 
-// Of the route in hand, with its driven stretches: { metres, ranges }, or null (not known, or not such a day; nor when
-// its street data could not be loaded: the drives lie on the streets, not on the file's own points)
-let doneNow = { key: null };
-function doneHere() {
-  if (!day || !day.net || day.sweep || !counted(day.name, day.route.lap)) return null;
-  const drives = drivesOf(day.name, day.hash);
-  if (!drives.key) return untouched() == null ? null : { metres: 0, ranges: [] };
-  if (doneNow.key !== drives.key) doneNow = { key: drives.key, ...countUp(day, drives) };
-  return doneNow;
+// How far the day in hand has got, in metres along it; null: not such a day, or not known yet (the database never read)
+function reachHere(n = nav || makeNav()) {
+  if (!countedHere()) return null;
+  const drives = drivesOf(day.name, day.hash), own = ownAt(n);
+  return drives.length ? reachOf(day.route.total, own, [furthest(day, drives, n.run)]) : own || untouched();
 }
-function doneHtml() {
-  const done = doneHere(), pct = done && donePct(done.metres, day.route.total);
-  return done ? `<div class="done-line${pct ? '' : ' none'}" id="hDone"><span>${T.donePct(pct)}</span><span class="tb"><i style="width:${pct}%"></i></span></div>` : '';
+function doneHtml(at) {
+  if (at == null) return '';
+  const pct = reachPct(at, day.route.total);
+  return `<div class="done-line${pct ? '' : ' none'}" id="hDone"><span>${T.donePct(pct)}</span><span class="tb"><i style="width:${pct}%"></i></span></div>`;
 }
 const inHand = (entry, m) => !!day && day.hash === m.hash && day.name === nameOf(entry);
-// Metres driven of a day, for its tile. Of a day not in hand as last worked out: countDone brings it up to date
-function doneOn(entry, m) {
-  if (inHand(entry, m)) { const done = doneHere(); return done && done.metres; }
-  return drivesOf(nameOf(entry), m.hash).key ? (m.done ? m.done.metres : null) : untouched();
+// How far a day has got, for its tile. Of a day not in hand as last worked out (countDone brings that up to date), and
+// this phone's own place at once
+function reachOn(entry, m) {
+  if (inHand(entry, m)) return reachHere();
+  const own = ownAt(store.get(K.prog(m.hash), null));
+  if (!drivesOf(nameOf(entry), m.hash).length) return own || untouched();
+  const on = m.done && m.done.stop != null ? m.done.stop : null;     // (what 1.23-1.25 remembered was metres driven)
+  return on == null ? own || null : reachOf(m.total, own, [on]);
 }
 
-// The days whose drives have changed, one after the other in the background, on the start screen only
+// The days whose drives have changed: how far they have come, one day after the other in the background, on the start
+// screen only. A drive whose phone didn't say where it stopped (of a version before 1.23, or of another file of the day)
+// is worked out from its lines, which needs the day's route
 let counting = false, countAgain = false;
 async function countDone() {
   if (counting) { countAgain = true; return; }
@@ -391,21 +397,26 @@ async function countDone() {
       countAgain = false;
       for (const entry of PICKER_DAYS) {
         if (screen !== 'home') return;
-        const m = dayMeta[entry.number], drives = m && counted(nameOf(entry), m.lap) ? drivesOf(nameOf(entry), m.hash) : null;
-        if (!drives || !drives.key || (m.done && m.done.key === drives.key)) continue;
-        const here = inHand(entry, m) ? doneHere() : null;
-        if (here) { rememberDay(entry.number, m.hash, day.route, { key: drives.key, metres: Math.round(here.metres) }); continue; }
-        const text = await loadSurveyDay(entry.number);
-        if (hashText(text) !== m.hash) continue;         // a new file: fillDayTiles sees to it first
-        const city = netFor(text), netDoc = await loadNetwork(city);
-        if (screen !== 'home' || (city && !netDoc)) return;
-        const d = prepare(text, netDoc);
-        rememberDay(entry.number, m.hash, d.route, { key: drives.key, metres: Math.round(countUp(d, drives).metres) });
+        const m = dayMeta[entry.number];
+        if (!m || !counted(nameOf(entry), m.lap)) continue;
+        const drives = drivesOf(nameOf(entry), m.hash), prog = store.get(K.prog(m.hash), null), run = prog && prog.run;
+        const key = drives.length ? reachKey(m.hash, run, drives) : null;
+        if (!key || (m.done && m.done.key === key && m.done.stop != null)) continue;
+        let d = inHand(entry, m) ? day : { hash: m.hash, route: { total: m.total } };      // enough where every drive says
+        if (d !== day && drives.some((c) => c.id !== run && isDrive(c) && !trusted(c, m.hash))) {
+          const text = await loadSurveyDay(entry.number);
+          if (hashText(text) !== m.hash) continue;       // a new file: fillDayTiles sees to it first
+          const city = netFor(text), netDoc = await loadNetwork(city);
+          if (screen !== 'home' || (city && !netDoc)) return;
+          d = { hash: m.hash, ...prepare(text, netDoc) };
+        }
+        dayMeta[entry.number] = { ...m, done: { key, stop: Math.round(furthest(d, drives, run)) } };
+        store.set(K.dayMeta, dayMeta);
         showTile(entry);
         await new Promise((res) => setTimeout(res, 30));
       }
     } while (countAgain);
-  } catch (e) { console.warn('how much of the days is driven', e); }
+  } catch (e) { console.warn('how far the days have got', e); }
   finally { counting = false; }
 }
 // The drives have changed while the start screen is open: its figures, and nothing else on it (a name may be being typed)
@@ -462,8 +473,8 @@ function drawMiniMap(cv) {
     for (const [a, b] of ranges) { g.moveTo(...at(a)); for (let q = a + 10; q < b; q += 10) g.lineTo(...at(q)); g.lineTo(...at(b)); }
     g.stroke();
   };
-  const prog = savedProgress(), done = doneHere();
-  if (done) paint(done.ranges, '#4ade80');             // what every phone has driven of it (1.23)
+  const prog = savedProgress(), reach = reachHere();
+  if (reach) paint([[0, reach]], '#4ade80');           // how far it has got, every phone together (1.26)
   else if (prog && prog.along > 0) {
     g.strokeStyle = '#6c7285'; g.lineWidth = 3; g.beginPath();
     for (let j = 0; j < r.X.length && r.along[j] <= prog.along; j++) { const [x, y] = P(j); if (j) g.lineTo(x, y); else g.moveTo(x, y); }
@@ -1587,7 +1598,7 @@ function addPin(note, drop) {
   if (!mapReady || pins.has(note.id)) return;
   const el = document.createElement('div');
   el.className = 'pin' + (drop ? ' drop' : '') + (note.pending ? ' rec' : '') + (sameDay(note.t, Date.now()) ? '' : ' old')
-    + (note.shared ? ' other' : '') + (note.done ? ' done' : '');
+    + (note.shared ? ' other' : '') + (note.done ? ' done' : '') + (note.cat === 'spot' ? ' spot' : '');
   el.innerHTML = pinSvg(note.cat, !!note.shared) + '<span class="halo"></span>';
   el.setAttribute('role', 'button'); el.setAttribute('aria-label', noteTitle(note)); el.dataset.id = note.id;
   el.addEventListener('click', (e) => {
@@ -1609,6 +1620,7 @@ function refreshPin(note) {
   const el = mk.getElement();
   el.classList.remove('drop');
   el.classList.toggle('rec', !!note.pending);
+  el.classList.toggle('spot', note.cat === 'spot');
   el.querySelector('svg').outerHTML = pinSvg(note.cat, !!note.shared);
 }
 
@@ -2897,9 +2909,9 @@ window.__sn = {
   putCoverage: () => putCoverage(), backfill: () => backfillCoverage(), fetchCoverage: (full = true) => notes.fetchCoverage(full),
   get cover() { return { mine: notes.coverMine.length, others: notes.coverOthers.length, state: notes.coverState(), lines: coverLines().driven.length, km: Object.fromEntries(NETS.map((c) => [c.id, cityKm(c)])) }; },
   get shared() { return notes.others; }, get sharedState() { return notes.sharedState(); }, fetchShared: () => notes.fetchShared(),
-  // how much of each day is driven (1.23)
+  // how far each day has got (1.23, 1.26): in metres along it
   get stops() { return day ? stops() : null; },
-  get done() { return { here: doneHere(), days: Object.fromEntries(PICKER_DAYS.map((x) => [x.number, dayMeta[x.number] && counted(nameOf(x), dayMeta[x.number].lap) ? doneOn(x, dayMeta[x.number]) : null])) }; },
+  get done() { return { here: reachHere(), days: Object.fromEntries(PICKER_DAYS.map((x) => [x.number, dayMeta[x.number] && counted(nameOf(x), dayMeta[x.number].lap) ? reachOn(x, dayMeta[x.number]) : null])) }; },
   // the gap sweep (1.19)
   get gaps() { return { map: mapGaps(), view: gapsInView().length, missed: missedNow(), day: nav ? dayGaps() : [] }; },
   planOnMap: () => planOnMap(), planInMenu: () => planDay('menu', nav), beginSweep: () => beginSweep(), leaveSweep: (drive) => leaveSweep(drive),

@@ -260,6 +260,22 @@ const PLACE = { lat: 41.691234, lon: 44.801567, acc: 5, brg: 92, speed: 8.3, km:
   check(none.others.length === 0 && none.sharedState().at === 0, 'without the address and key, nothing is read');
 }
 
+// ---------------------------------------------------------------- a good place for a parking lot, in roadworks' place (1.26)
+{
+  const a = phone(), b = phone();
+  const n = a.box.add({ ...ROUTE, ...PLACE, km: 40 });
+  a.box.update(n.id, { cat: 'spot' });
+  await a.box.finish(n.id, {});
+  await a.box.flush(true);
+  check(sent(n.id) && sent(n.id).kind === 'good_for_lot', 'a good place for a parking lot goes out as good_for_lot');
+  const works = { ...sent(n.id), id: '00000000-0000-4000-8000-000000000126', kind: 'roadworks' };      // from a phone on 1.25
+  api.state.notes.set(works.id, works);
+  await b.box.fetchShared();
+  const kinds = Object.fromEntries(b.box.others.filter((x) => x.id === n.id || x.id === works.id).map((x) => [x.id, x.cat]));
+  check(kinds[n.id] === 'spot' && kinds[works.id] === 'works', 'and is read back as one; a roadworks note of an older version still as roadworks');
+  api.state.notes.delete(works.id);
+}
+
 // ---------------------------------------------------------------- deleting any phone's note on the map (1.19)
 {
   const made = async (ph, extra = {}) => { const n = ph.box.add({ ...ROUTE, ...PLACE, ...extra }); await ph.box.finish(n.id, {}); await ph.box.flush(true); return n.id; };

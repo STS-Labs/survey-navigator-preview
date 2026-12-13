@@ -95,7 +95,7 @@ export const STR = {
     voiceLang: 'Voice', voiceNames: { ka: 'ქართული', en: 'English' },
     // driver notes (1.14)
     noteAdd: 'Add a note', notes: 'Notes', noteN: (n) => `Note ${n}`, noteAhead: 'Note ahead',
-    noteKinds: { closed: 'Street closed', works: 'Roadworks', hidden: 'Lot not visible', newlot: 'New parking lot', nolot: 'No parking lot', other: 'Other' },
+    noteKinds: { closed: 'Street closed', spot: 'Good place for a parking lot', works: 'Roadworks', hidden: 'Lot not visible', newlot: 'New parking lot', nolot: 'No parking lot', other: 'Other' },
     recording: 'Recording: speak now', micAsk: 'Asking for the microphone…', noMic: 'No microphone: pick a type',
     save: 'Save', del: 'Delete', cancel: 'Cancel', undo: 'Undo',
     noteSaved: (n) => `Note ${n} saved`, notePractice: (n) => `Note ${n} saved (practice: not sent)`, noteDeleted: 'Note deleted',
@@ -224,7 +224,7 @@ export const STR = {
     voiceLang: 'ხმის ენა', voiceNames: { ka: 'ქართული', en: 'English' },
     // driver notes (1.14)
     noteAdd: 'შენიშვნის დამატება', notes: 'შენიშვნები', noteN: (n) => `შენიშვნა ${n}`, noteAhead: 'შენიშვნა წინ',
-    noteKinds: { closed: 'ქუჩა დაკეტილია', works: 'გზის რემონტი', hidden: 'ავტოსადგომი არ ჩანს', newlot: 'ახალი ავტოსადგომი', nolot: 'ავტოსადგომი არ არის', other: 'სხვა' },
+    noteKinds: { closed: 'ქუჩა დაკეტილია', spot: 'კარგი ადგილი ავტოსადგომისთვის', works: 'გზის რემონტი', hidden: 'ავტოსადგომი არ ჩანს', newlot: 'ახალი ავტოსადგომი', nolot: 'ავტოსადგომი არ არის', other: 'სხვა' },
     recording: 'იწერება — ისაუბრეთ', micAsk: 'მიკროფონის ნებართვა…', noMic: 'მიკროფონი მიუწვდომელია: აირჩიეთ ტიპი',
     save: 'შენახვა', del: 'წაშლა', cancel: 'გაუქმება', undo: 'აღდგენა',
     noteSaved: (n) => `შენიშვნა ${n} შენახულია`, notePractice: (n) => `შენიშვნა ${n} შენახულია (ვარჯიში: არ გაიგზავნება)`, noteDeleted: 'შენიშვნა წაიშალა',

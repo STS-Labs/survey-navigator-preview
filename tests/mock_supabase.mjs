@@ -23,7 +23,7 @@ const BUCKETS = {
   clips: { public: true, limit: 5242880, types: ['audio/mp4', 'audio/aac', 'audio/x-m4a', 'audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/wav'], name: new RegExp(`^${UUID}\\.(m4a|mp4|aac|webm|ogg|mp3|wav)$`) },
   tracks: { limit: 20971520, types: ['application/gpx+xml', 'application/xml', 'text/xml'], name: new RegExp(`^${UUID}-(driven|missed)\\.gpx$`) },
 };
-const KINDS = ['street_closed', 'roadworks', 'lot_not_visible', 'new_lot', 'no_lot', 'other'];
+const KINDS = ['street_closed', 'roadworks', 'lot_not_visible', 'new_lot', 'no_lot', 'other', 'good_for_lot'];       // good_for_lot: 20261213120000
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-client-info, x-upsert, cache-control',

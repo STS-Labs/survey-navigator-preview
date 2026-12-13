@@ -7,7 +7,7 @@ map's coverage layer, and since 1.23 for how much of each day is driven and wher
 the start screen; nothing to set up in the database). Since 1.19 any phone can delete any note on the map. Drivers don't sign in. The team
 reads and searches everything in the Supabase dashboard. The rules are in `migrations/`, in this order:
 `20261207190000_driver_notes.sql`, `20261208120000_phones_read_notes.sql`, `20261208150000_coverage.sql`,
-`20261210120000_remove_notes.sql`.
+`20261210120000_remove_notes.sql`, `20261213120000_good_for_lot.sql`.
 
 The project is **sts-nav** (`https://hbbqspqjodryxgyahggu.supabase.co`), on Supabase's Free plan. It was set up
 on 8 Dec 2026 and checked end to end from this repo's sending code. Notes, edits, deletes and day reports
@@ -61,10 +61,12 @@ remove one for good. If that ever matters, the fix is a team code typed once on 
    app nor the dashboard needs the database password, and it can be reset in the project's Database settings.
 2. **Run the SQL.** Open the SQL Editor, paste all of `migrations/20261207190000_driver_notes.sql`, then Run;
    then the same with `migrations/20261208120000_phones_read_notes.sql`, then
-   `migrations/20261208150000_coverage.sql` (1.17), then `migrations/20261210120000_remove_notes.sql` (1.19).
+   `migrations/20261208150000_coverage.sql` (1.17), then `migrations/20261210120000_remove_notes.sql` (1.19), then
+   `migrations/20261213120000_good_for_lot.sql` (1.26: the note type "a good place for a parking lot").
    The editor runs each as one transaction: if anything fails, nothing is left behind. Until the coverage file
    has run, each phone keeps its coverage, shows it on its own map, and sends it once the file has run. Until
-   the last one has run, a phone can delete only its own notes, and says so on the others.
+   the 1.19 one has run, a phone can delete only its own notes, and says so on the others. Until the 1.26 one has run, a
+   note of the new type waits on the phone (it is tried again, up to once an hour) and goes out once it has.
 3. **Invite the team** to the organization (its Team page → Invite), as **Developer**. That is enough to
    search notes and mark them done. On the Free plan only owners and admins use up their own free projects.
 4. **Copy the app's keys.** In the project's API settings, copy the project URL and the *publishable* key

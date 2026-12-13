@@ -295,6 +295,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pin.old { opacity: .72; }
 .pin .halo { position: absolute; left: 50%; bottom: -7px; width: 26px; height: 12px; margin-left: -13px; border-radius: 50%; border: 2px solid var(--pink); opacity: 0; pointer-events: none; }
 .pin.rec .halo { animation: pinHalo 1.3s ease-out infinite; }
+.pin.spot .halo { border-color: var(--green); }
 @keyframes pinDrop { from { transform: translateY(-46px) scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes pinHalo { from { transform: scale(.4); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
 
@@ -346,6 +347,9 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 .cat span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 389px) { .cat { gap: 7px; padding: 8px 6px 8px 8px; font-size: 14px; } .cat svg { width: 20px; height: 20px; } }
 .cat.on { background: rgba(244, 114, 182, .17); border-color: var(--pink); }
+.cat[data-cat="spot"] { grid-column: 1 / -1; min-height: 48px; }                            /* a good place for a parking lot (1.26): */
+.cat[data-cat="spot"] svg { color: var(--green); }                                         /* its words too long for half a row */
+.cat[data-cat="spot"].on { background: rgba(74, 222, 128, .16); border-color: var(--green); }
 .cat:active, .np-x:active, .np-voice .play:active, .soon:active { filter: brightness(1.25); }
 .np-btns { display: flex; gap: 10px; }
 .np-btns .btn { flex: 1; }

@@ -16,8 +16,11 @@
 // deleted for everyone at once (supabase/migrations/20261210120000_remove_notes.sql), and the phone that made it
 // stops showing it too once it has read the notes again. The database keeps every deleted note.
 
-export const NOTE_KINDS = ['closed', 'works', 'hidden', 'newlot', 'nolot', 'other'];
-const DB_KIND = { closed: 'street_closed', works: 'roadworks', hidden: 'lot_not_visible', newlot: 'new_lot', nolot: 'no_lot', other: 'other' };
+// The types a driver can give a note. Since 1.26 the green "good place for a parking lot" (spot) is offered instead of
+// roadworks (works), first and across the whole card: notes of roadworks are still read and shown, and older versions of
+// the app still send it.
+export const NOTE_KINDS = ['spot', 'closed', 'hidden', 'newlot', 'nolot', 'other'];
+const DB_KIND = { closed: 'street_closed', spot: 'good_for_lot', works: 'roadworks', hidden: 'lot_not_visible', newlot: 'new_lot', nolot: 'no_lot', other: 'other' };
 
 const CAT = Object.fromEntries(Object.entries(DB_KIND).map(([c, k]) => [k, c]));
 
