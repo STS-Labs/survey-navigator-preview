@@ -11,7 +11,7 @@ import { stopOf, reachOf, reachPct, END } from './done.js';
 import { createNotes, idbFiles, NOTE_KINDS, uuid } from './notes.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const APP_VERSION = '1.26.0 (13 Dec 2026)';
+const APP_VERSION = '1.27.0 (13 Dec 2026)';
 // Street data by city: a route uses the file whose box holds all of it (each box as in its file's "bbox",
 // built by tools/build_network.py: W, S, E, N); a route outside every box gets arrows from its shape only
 // The two cities: their street data, and where the map screen looks when there is nothing of theirs to show
@@ -68,8 +68,8 @@ function makeRoom() {
 
 // Screens in Georgian only. The voice is a choice (since 1.5.4): the recorded Georgian clips ('ka', the
 // default) or the phone's own English voice ('en'). The older 'voice' setting of 1.3 is not used any more.
-const settings = Object.assign({ muted: false, mapCity: null }, store.get(K.settings, {}), { lang: 'ka' });
-settings.layers = { notes: true, lots: true, cov: true, ...(settings.layers || {}) };    // the map's layers (1.17)
+const settings = Object.assign({ muted: false, mapCity: null, mapRoute: null }, store.get(K.settings, {}), { lang: 'ka' });
+settings.layers = { notes: true, lots: true, cov: true, route: false, ...(settings.layers || {}) };    // the map's layers (1.17; route 1.27)
 delete settings.voice;
 if (settings.voiceLang !== 'en') settings.voiceLang = 'ka';
 const saveSettings = () => store.set(K.settings, settings);
@@ -634,6 +634,7 @@ function addRouteLayers() {
   }, firstLabel);
   chev('near-chev', 'near'); chev('far-chev', 'far'); chev('back-chev', 'back');
   addCoverLayers(firstLabel);                          // over the lots: Batumi's lots line the kerbs
+  addPickLayers('plan-case');                          // a day's whole route, on the map screen (1.27)
   // While sweeping (1.19): the kerbs still to drive in dashed red on the right of the street, green once driven
   const kerb = { 'line-offset': zw(2.8, 12) };
   line('swept', 'swept', COVER.driven, zw(1.6, 5.5), { paint: kerb });
@@ -680,6 +681,8 @@ function applyLayers() {
   show(LOT_LAYERS, !onMap || L.lots);
   show(COVER_LAYERS, onMap && L.cov);
   if (onMap && L.cov) drawCoverage();
+  show(PICK_LAYERS, onMap && L.route);
+  if (onMap && L.route) drawPick();
 }
 
 // The parking lots, always on: yellow (light blue where the lot has EV chargers), and a dot where Batumi's data has
@@ -1998,6 +2001,7 @@ function openMap(sweepDay = false) {
     applyLayers();
     renderPins();
     if (gaps.length) { fitTo(gaps.flat(), false); planDay('map', n); } else fitMap(false);
+    if (!gaps.length && settings.layers.route && pickEntry()) drawPick(true, false);   // on the route chosen there (1.27)
     renderDock();
   });
   backfillCoverage();
@@ -2032,6 +2036,7 @@ function fitMap(glide) {
   const add = (lon, lat) => { if (inCity(city, lon, lat)) { b.extend([lon, lat]); any = true; } };
   if (L.notes) for (const n of mapNotes()) add(n.lon, n.lat);
   if (L.cov) for (const line of coverLines().driven) for (const [lon, lat] of line) add(lon, lat);
+  if (L.route && pickNow.n != null && pickNow.n === settings.mapRoute) for (const [lon, lat] of pickNow.points) add(lon, lat);
   applyPadding();
   const how = { bearing: 0, pitch: 0, duration: glide ? 700 : 0 };
   if (!any) {
@@ -2135,6 +2140,7 @@ function renderLayers() {
     ${row('lots', UI.lot, T.layLots, lotsN == null ? T.nmLoading : T.lotsCount(T.num(lotsN)), key('k-lot', T.lotPlain) + key('k-ev', T.lotEv))}
     ${row('cov', UI.cov, T.layCov, km >= 0.05 ? T.covKm(kmText(km)) : T.covNone,
     key('k-driven', T.covDriven) + key('k-missed', T.covMissed) + (!notes.configured || cs.missing ? `<span class="lr-note">${T.covMine}</span>` : ''))}
+    ${row('route', UI.route, T.layRoute, pickDetail(), pickChips())}
     ${trouble ? `<p class="lp-trouble">${esc(trouble)}</p>` : ''}`;
 }
 function showLayers(on) {
@@ -2155,6 +2161,7 @@ function toggleLayer(id) {
   if (id === 'notes' && !settings.layers.notes) closePanel();
   applyLayers(); renderPins(); renderLayers(); renderDock();
   if (id === 'cov' && settings.layers.cov) refreshCover(true, !notes.coverState().at);
+  if (id === 'route' && settings.layers.route) drawPick(true);
 }
 
 $('nmTitle').textContent = T.map;
@@ -2168,9 +2175,88 @@ $('nmPanel').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.layer) toggleLayer(b.dataset.layer);
+  else if (b.dataset.route) pickRoute(Number(b.dataset.route));
 };
 $('nmCity').innerHTML = NETS.map((c) => `<button data-city="${c.id}">${T.city[c.id]}</button>`).join('');
 $('nmCity').querySelectorAll('button').forEach((b) => { b.onclick = () => chooseCity(b.dataset.city); });
+
+/* a day's whole route on the map screen (1.27) */
+
+// The route layer: any day's route, the whole of it, chosen in the layers card: blue, with arrows the way it is driven, a
+// blue dot where it starts and a white one where it ends. The map comes to it when it is chosen, and opens on it while the
+// layer is on. On the map screen only; while driving, the drive's own lines are drawn. Over the streets driven (on a day
+// driven, they would hide it), under what is missing and a sweep's plan.
+const PICK = { line: '#3d7bff', edge: '#0d0f17', end: '#f2f3f7' }, PICK_LAYERS = ['pick-case', 'pick', 'pick-chev', 'pick-ends'];
+function addPickLayers(before) {
+  const empty = { type: 'FeatureCollection', features: [] };
+  map.addSource('pick', { type: 'geojson', data: empty, tolerance: 0.3 });
+  map.addSource('pick-ends', { type: 'geojson', data: empty });
+  const zw = (a, b) => ['interpolate', ['exponential', 1.6], ['zoom'], 11, a, 18, b];
+  const hidden = { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' };
+  map.addLayer({ id: 'pick-case', type: 'line', source: 'pick', layout: hidden,
+    paint: { 'line-color': PICK.edge, 'line-width': zw(5, 15), 'line-opacity': 0.8 } }, before);
+  map.addLayer({ id: 'pick', type: 'line', source: 'pick', layout: hidden, paint: { 'line-color': PICK.line, 'line-width': zw(3, 10) } }, before);
+  map.addLayer({ id: 'pick-chev', type: 'symbol', source: 'pick', minzoom: 13,
+    layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 70, 'icon-image': 'chev', 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.4, 18, 1], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-keep-upright': false },
+    paint: { 'icon-opacity': 0.8 } }, before);
+  const last = ['==', ['get', 'end'], 1];
+  map.addLayer({ id: 'pick-ends', type: 'circle', source: 'pick-ends', layout: { visibility: 'none' },
+    paint: { 'circle-radius': 6.5, 'circle-stroke-width': 2.5, 'circle-color': ['case', last, PICK.end, PICK.line], 'circle-stroke-color': ['case', last, PICK.line, PICK.end] } }, before);
+}
+// A day's route as its file has it, [lon, lat] each: read once
+const picked = new Map();
+function pickedRoute(number) {
+  if (!picked.has(number)) {
+    picked.set(number, loadSurveyDay(number).then((text) => parseGpx(text).points.map(([lat, lon]) => [lon, lat]))
+      .catch((e) => { picked.delete(number); console.warn('STS NAV: route not read', number, e); return null; }));
+  }
+  return picked.get(number);
+}
+const pickEntry = () => PICKER_DAYS.find((x) => x.number === settings.mapRoute) || null;
+let pickNow = { n: null, points: [] };               // the route drawn
+// The chosen route on the map (fit: and the map brought to it)
+function drawPick(fit = false, glide = true) {
+  if (!mapReady || screen !== 'map' || !settings.layers.route) return;
+  const entry = pickEntry();
+  if (!entry) { if (pickNow.n != null) setPick(null, []); return; }
+  pickedRoute(entry.number).then((points) => {
+    if (!points || screen !== 'map' || !settings.layers.route || settings.mapRoute !== entry.number) return;
+    if (pickNow.n !== entry.number) setPick(entry.number, points);
+    if (fit) fitTo(points, glide);
+  });
+}
+function setPick(n, points) {
+  pickNow = { n, points };
+  const ends = points.length > 1 ? [[points[points.length - 1], 1], [points[0], 0]] : [];     // the start over the end, where they meet
+  map.getSource('pick').setData(lineData(points));
+  map.getSource('pick-ends').setData({ type: 'FeatureCollection', features: ends.map(([c, end]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { end } })) });
+  renderLayers();
+}
+// A day tapped in the layers card: the card closes and the map shows the whole route
+function pickRoute(number) {
+  settings.mapRoute = number; saveSettings();
+  showLayers(false);
+  drawPick(true);
+}
+// In the layers card: the route's name and length, and a button for each day
+function pickDetail() {
+  const e = pickEntry();
+  if (!e) return '';
+  const m = dayMeta[e.number] ? dayMeta[e.number].total : pickNow.n === e.number ? lengthOf(pickNow.points) : null;
+  return m == null ? nameOf(e) : `${nameOf(e)} · ${T.km((m / 1000).toFixed(1))}`;
+}
+const pickChips = () => `<div class="rchips">${PICKER_DAYS.map((e) => {
+  const on = e.number === settings.mapRoute;
+  return `<button class="rchip${on ? ' on' : ''}" data-route="${e.number}" aria-pressed="${on}">${esc(nameOf(e))}</button>`;
+}).join('')}</div>`;
+function lengthOf(points) {
+  let m = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = points[i - 1], [c, d] = points[i];
+    m += Math.hypot((c - a) * Math.cos(((b + d) / 2) * Math.PI / 180), d - b) * 111320;
+  }
+  return m;
+}
 
 /* the coverage layer (1.17) */
 
@@ -2906,6 +2992,7 @@ window.__sn = {
   openMap: () => openMap(), closeMap: () => closeMap(), get screen() { return screen; },
   layers: (on) => { if (on) for (const k of Object.keys(on)) if (!!settings.layers[k] !== !!on[k]) toggleLayer(k); return { ...settings.layers }; },
   showLayers: (on = true) => showLayers(on), city: (id) => chooseCity(id), get mapCity() { return nm.city; },
+  pick: (n) => pickRoute(n), get picked() { return { on: !!settings.layers.route, number: settings.mapRoute ?? null, shown: pickNow.n, points: pickNow.points.length }; },
   putCoverage: () => putCoverage(), backfill: () => backfillCoverage(), fetchCoverage: (full = true) => notes.fetchCoverage(full),
   get cover() { return { mine: notes.coverMine.length, others: notes.coverOthers.length, state: notes.coverState(), lines: coverLines().driven.length, km: Object.fromEntries(NETS.map((c) => [c.id, cityKm(c)])) }; },
   get shared() { return notes.others; }, get sharedState() { return notes.sharedState(); }, fetchShared: () => notes.fetchShared(),

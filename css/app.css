@@ -441,6 +441,7 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 .lrow.on .lr-notes { color: var(--violet); background: rgba(139, 124, 246, .16); }
 .lrow.on .lr-lots { color: #facc15; background: rgba(250, 204, 21, .14); }
 .lrow.on .lr-cov { color: var(--green); background: rgba(74, 222, 128, .14); }
+.lrow.on .lr-route { color: #6b9bff; background: rgba(61, 123, 255, .16); }
 .lr-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lr-name { font: 600 16px/1.3 var(--font); }
 .lrow:not(.on) .lr-name { color: var(--t2); }
@@ -457,6 +458,10 @@ body.np-open #pauseCard, body.np-open #gpsHelp { display: none; }      /* the ca
 .k-driven, .k-missed { width: 22px; height: 0; border-top: 4px solid var(--green); border-radius: 2px; }
 .k-missed { border-top: 3px dashed var(--red); }
 .lr-note { flex-basis: 100%; font: 400 13px/1.35 var(--font); color: var(--amber); }
+.rchips { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }                       /* the route layer's days (1.27) */
+.rchip { height: 34px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--raised); color: var(--t2); font: 500 14px/1 var(--font); white-space: nowrap; }
+.rchip.on { background: var(--route-a); color: #fff; }
+.rchip:active { filter: brightness(1.25); }
 .lp-trouble { margin: 8px 10px 4px; font: 400 13px/1.4 var(--font); color: var(--amber); }
 /* the bottom of the map screen (1.19): a message, and the gap sweep's button or its plan */
 .nm-dock {

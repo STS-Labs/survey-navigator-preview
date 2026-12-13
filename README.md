@@ -183,8 +183,9 @@ every note:
 The map (1.17). Everything on one map, each a layer:
 
 - **Layers.** The button at the top right opens the layers card: **შენიშვნები** (notes), **ავტოსადგომები** (the
-  parking lots: yellow, light blue with EV chargers) and **დაფარვა** (coverage), each with what it holds in the city in
-  view: the notes, the lots, and the km driven (a street driven twice, or both ways, counts once). One tap
+  parking lots: yellow, light blue with EV chargers), **დაფარვა** (coverage) and **მარშრუტი** (a route, 1.27), each
+  with what it holds in the city in view: the notes, the lots, the km driven (a street driven twice, or both ways,
+  counts once), and the route chosen. One tap
   anywhere on a row switches it on or off; the choice is kept on the phone. A tap on the map or on the button closes
   the card. Only when the notes or the coverage could not be read does it say so. While driving, the lots are
   always shown and the coverage never, whatever the map screen's choice.
@@ -197,7 +198,10 @@ The map (1.17). Everything on one map, each a layer:
   the start or home is never in it. Days driven before 1.17 are worked out once from the phone's saved
   progress. Without the database (or before its coverage part is set up, `supabase/README.md`) a phone
   shows its own drives only, and says so in the layers card.
-- **თბილისი** / **ბათუმი** at the top go to that city. The map opens on the city last looked at.
+- **Route** (1.27). With **მარშრუტი** on, the layers card lists the days; a tap on one closes the card and shows
+  that day's whole route: blue, with arrows the way it is driven, a blue dot where it starts and a white one where it
+  ends. The choice is kept, and while the layer is on the map opens on that route. Nothing is driven or changed by it.
+- **თბილისი** / **ბათუმი** at the top go to that city. The map opens on the city last looked at, or on the route.
 
 Sending. Each note goes out 16 seconds after its last change (so that an undo never reaches the office),
 voice clip first. Without a connection it waits: 15 seconds, then less often, up to every 5 minutes, and at

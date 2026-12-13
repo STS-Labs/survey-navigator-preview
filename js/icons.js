@@ -87,6 +87,8 @@ export const UI = {
   // the gap sweep (1.19): the missing dashes, driven
   sweep: ui('<path d="M3.4 17.6h2.2M8.6 17.6h2.6M14 16.6c1.5-.9 2.2-2.3 2.2-4.2V5.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M11.8 9.2l4.4-4.6 4.4 4.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'),
   cov: ui('<path d="M3.8 18.6c3.2 0 3.6-4.4 6.6-4.4s3.2 2.6 5.4 2.6c2.6 0 2.2-9.6 4.6-11.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'),
+  // a day's whole route (1.27): from a ring where it starts, winding, to a dot where it ends
+  route: ui('<circle cx="6.2" cy="17.8" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.6 17.8h6.6a2.9 2.9 0 000-5.8H8.8a2.9 2.9 0 010-5.8h6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="17.8" cy="6.2" r="2.6" fill="currentColor"/>'),
 };
 
 // The sign of each type of driver note (24 x 24, in the current colour); 'none' is a note without a type
