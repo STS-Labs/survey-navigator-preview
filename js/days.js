@@ -55,14 +55,17 @@ export const SURVEY_DAYS = [
   { number: 213, name: 'ბათუმი 3', file: 'data/routes/batumi_day_03.gpx' },
   { number: 214, name: 'ბათუმი 4', file: 'data/routes/batumi_day_04.gpx' },
   { number: 215, name: 'ბათუმი 5', file: 'data/routes/batumi_day_05.gpx' },
-  { number: 216, name: 'ბათუმი 6', file: 'data/routes/batumi_day_06.gpx' },
-  { number: 217, name: 'ბათუმი 7', file: 'data/routes/batumi_day_07.gpx' },
-  { number: 218, name: 'ბათუმი 8', file: 'data/routes/batumi_day_08.gpx' },
-  { number: 219, name: 'ბათუმი 9', file: 'data/routes/batumi_day_09.gpx' },
-  { number: 220, name: 'ბათუმი 10', file: 'data/routes/batumi_day_10.gpx' },
-  { number: 221, name: 'ბათუმი 11', file: 'data/routes/batumi_day_11.gpx' },
-  { number: 222, name: 'ბათუმი 12', file: 'data/routes/batumi_day_12.gpx' },
+  // 216-222 ("ბათუმი 6" ... "ბათუმი 12") were taken off on 17 Dec 2026 (Zuka's decision): those days were cleaned
+  // on the routes' clean-up page and what was left merged into ბათუმი 17 and 18 below. Their files are gone from
+  // data/routes (git history has them). The numbers are retired: don't give them to another route, as a phone may
+  // still remember them (its saved progress, its route on the map).
   { number: 223, name: 'ბათუმი 13', file: 'data/routes/batumi_day_13.gpx' },
+  // days 17 and 18 (17 Dec 2026, Zuka's OK the same day): what was left of days 6-12 (and of the merged days 14-16
+  // in between) after the clean-up, merged into two days; batumi-parking routes/out/city/option3/w10/cleanup/
+  // merged_v2/dayNN/route.gpx, bundled unchanged. Numbered 210 + the day as above (days 14-16, 224-226, never came
+  // to the app)
+  { number: 227, name: 'ბათუმი 17', file: 'data/routes/batumi_day_17.gpx' },
+  { number: 228, name: 'ბათუმი 18', file: 'data/routes/batumi_day_18.gpx' },
 ];
 
 // The tiles on the choose-day screen: only the days not marked hidden. Hidden days keep their files, their saved
