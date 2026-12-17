@@ -3,7 +3,7 @@ import { prepare, parseGpx, Navigator, slice, pointAt, hashText, bearing, angleD
 import { SimCar } from './sim.js';
 import { STR, speech } from './i18n.js';
 import { arrowSvg, UI, CAR_SVG, pinSvg, glyphSvg } from './icons.js';
-import { SURVEY_DAYS, PICKER_DAYS, loadSurveyDay } from './days.js';
+import { SURVEY_DAYS, PICKER_DAYS, RETIRED_FILES, loadSurveyDay } from './days.js';
 import { VOICE_DIR, VOICE_CLIPS, clipsFor, gapAfter } from './voice.js';
 import { loadLots } from './lots.js';
 import { openGaps, planSweep, MIN_GAP } from './sweep.js';
@@ -2962,7 +2962,8 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 (async function boot() {
   document.documentElement.lang = settings.lang;
   const saved = store.get(K.route, null);
-  if (saved && saved.text) {
+  // A route in hand that is one of the days taken off the app is not opened again: the list of routes instead (1.28)
+  if (saved && saved.text && !RETIRED_FILES.includes(hashText(saved.text))) {
     $('home').innerHTML = loadingHtml(T.loadingMap);
     try { await openDay(saved.text, false, saved.name, saved.sweep || null); } catch (e) { console.error(e); day = null; }
   }

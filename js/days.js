@@ -58,7 +58,7 @@ export const SURVEY_DAYS = [
   // 216-222 ("ბათუმი 6" ... "ბათუმი 12") were taken off on 17 Dec 2026 (Zuka's decision): those days were cleaned
   // on the routes' clean-up page and what was left merged into ბათუმი 17 and 18 below. Their files are gone from
   // data/routes (git history has them). The numbers are retired: don't give them to another route, as a phone may
-  // still remember them (its saved progress, its route on the map).
+  // still remember them (its saved progress, its route on the map). See RETIRED_FILES below.
   { number: 223, name: 'ბათუმი 13', file: 'data/routes/batumi_day_13.gpx' },
   // days 17 and 18 (17 Dec 2026, Zuka's OK the same day): what was left of days 6-12 (and of the merged days 14-16
   // in between) after the clean-up, merged into two days; batumi-parking routes/out/city/option3/w10/cleanup/
@@ -72,6 +72,11 @@ export const SURVEY_DAYS = [
 // progress and their coverage (SURVEY_DAYS still holds them); they are just not offered. Since 10 Dec 2026 only
 // the Batumi days are shown.
 export const PICKER_DAYS = SURVEY_DAYS.filter((day) => !day.hidden);
+
+// The files of the days taken off (216-222, 17 Dec 2026), as the app fingerprints a route's text (hashText in js/core.js;
+// each file had one version, 8cf72db). A phone whose route in hand is one of them opens on the list of routes instead,
+// as a new phone does (js/app.js, boot); its saved progress stays on the phone, unused.
+export const RETIRED_FILES = ['1uoizks', 'm7k91r', '3upxq4', 'loxqpf', 'miq0f', '1fyzgak', 'oaaclf'];
 
 export async function loadSurveyDay(number) {
   const entry = SURVEY_DAYS.find((day) => day.number === number);
